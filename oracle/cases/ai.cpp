@@ -851,8 +851,11 @@ void DecodeSpellCase(CaseContext& ctx)
 // and 0x40B559 go through CompareStrings 0x7E8182 (lstrcmpi, case-insensitive)
 // while our body compares with strcmp; an alignment request outside the six
 // partial nibbles answers FALSE at 0x40B444 in the original while our switch
-// has no default; and the original's class dispatch table (0x40B60C) also maps
-// class values 202..209 to class masks, which our switch (1..11) lacks.
+// has no default; the original's class dispatch table (0x40B60C) also maps
+// class values 202..209 to class masks, which our switch (1..11) lacks; and
+// the arm at 0x40B173 answers FALSE for type.Equal(ANYONE) with
+// this.Equal(NOT_SPRITE) and no check for non-sprites, while our body tests
+// `this` for both and so never fires.
 using OfTypeFn = int32_t(__fastcall*)(const void* self, void* edx, const void* type,
     int32_t bCheckForNonSprites, int32_t bNoNonSprites);
 constexpr uintptr_t kOfType = 0x40AFE0;
