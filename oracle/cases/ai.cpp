@@ -1223,6 +1223,10 @@ void OfType(CaseContext& ctx)
 // in zeroed storage so the location members the function does not write stay
 // zero like the original's block.
 //
+// Ours is compared through its members, not as raw bytes: our CAIObjectType is
+// not byte-identical to the original's (the exe's instance sits at +0xA, i.e.
+// its header is 2-byte packed, while ours follows the default 4-byte alignment
+// and puts it at +0xC), and the case cares about the values, not the layout.
 // Every spec carries all thirteen leading numbers: with fewer, both bodies read
 // an uninitialized local. A quoted name always carries its two trailing
 // numbers, because with none the second _sscanf leaves those locals
@@ -1238,20 +1242,6 @@ uint8_t* OriginalReadTypeBlock()
     uint8_t* at = OriginalBlock(kTypeBlockSize);
     std::memcpy(at, OriginalString(""), 4);
     return at;
-}
-
-std::string HexBytes(const uint8_t* at, size_t count)
-{
-    static const char kDigits[] = "0123456789ABCDEF";
-    std::string text;
-    for (size_t i = 0; i < count; ++i) {
-        text += kDigits[(at[i] >> 4) & 0xF];
-        text += kDigits[at[i] & 0xF];
-        if ((i & 3) == 3) {
-            text += ' ';
-        }
-    }
-    return text;
 }
 
 // The same fields read through our members, so the comparison is of the values
@@ -1320,12 +1310,6 @@ void ReadType(CaseContext& ctx)
 {
     const std::string zero13 = TypeNumbers(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     std::vector<std::string> specs;
-    // Discovery only (temporary): the divergent geometry tails reported separately.
-    specs.push_back(zero13 + " [0.0.0.0]");
-    specs.push_back(zero13 + " [10.20.30.0]");
-    specs.push_back(zero13 + " [0.40]");
-    specs.push_back(zero13 + " [30.0]");
-    specs.push_back(zero13 + " [0.0]");
     // No geometry: the four geometry locals stay at their -1 sentinels.
     specs.push_back(zero13);
     // A point: x and y are parsed, y is scaled by 4/3, width is the radius.
@@ -1399,10 +1383,7 @@ void ReadType(CaseContext& ctx)
         ctx.SetInputs("spec \"" + specs[i] + "\"");
         CAIObjectType* ours = OursTypeBlock(TypeFields {});
         ours->Read(CString(specs[i].c_str()));
-        uint8_t bytes[kTypeBlockSize] = {};
-        std::memcpy(bytes + 4, reinterpret_cast<const uint8_t*>(ours) + 4, sizeof(CAIObjectType) - 4);
-        const std::string text = DescribeOursReadTypeFields(*ours) + " |raw| "
-            + HexBytes(reinterpret_cast<const uint8_t*>(ours), sizeof(CAIObjectType)) + " name \""
+        const std::string text = DescribeOursReadTypeFields(*ours) + " name \""
             + std::string((LPCSTR)ours->m_sName) + "\"";
         ctx.CountInputs(1);
         oracle::Compare(ctx, original[i], text);
