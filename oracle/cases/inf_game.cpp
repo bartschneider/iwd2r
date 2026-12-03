@@ -301,6 +301,7 @@ void Sub5BDBA0(CaseContext& ctx)
         ctx.CallOriginal([&] {
             reinterpret_cast<Sub5BDBA0Fn>(kSub5BDBA0)(original, nullptr, input.reputation, input.clamp);
         });
+        ours->sub_5BDBA0(input.reputation, input.clamp != 0);
         ctx.CountInputs(1);
         oracle::Compare(ctx, Get<SHORT>(original + kReputationOffset), ours->m_nReputation);
     }
@@ -419,10 +420,14 @@ void CheckFamiliar(CaseContext& ctx, uint8_t* originalChitin, CBaldurChitin* our
     const bool hasCell = in.alignment != 0 && index < kFamiliarListCount;
     const bool pop = hasCell && in.entries > 0;
 
-    // Ours: a fresh zeroed game, the defaults seeded through the member, and
-    // the touched pool cell placement-newed with the same entries.
+    // Ours: a fresh zeroed game, the defaults seeded through the member (our
+    // CInfGame is not laid out like the exe's: the original's +0x38E0 lands
+    // inside our m_familiarResRefs), and the touched pool cell
+    // placement-newed with the same entries.
     CInfGame* oursGame = OursBlock<CInfGame>();
-    FillDefaultFamiliars(reinterpret_cast<uint8_t*>(oursGame) + kDefaultFamiliarOffset);
+    for (size_t i = 0; i < kFamiliarListCount; ++i) {
+        std::memcpy(oursGame->m_defaultFamiliarResRefs[i], kDefaultFamiliarNames[i], kResRefSize);
+    }
     if (pop) {
         auto* oursList = &oursGame->m_familiarResRefs[index][level - 1];
         new (oursList) CTypedPtrList<CPtrList, CResRef*>();
