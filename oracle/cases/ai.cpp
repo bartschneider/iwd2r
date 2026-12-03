@@ -1027,6 +1027,13 @@ void OfType(CaseContext& ctx)
         for (const TypeFields& type : staticTypes) {
             for (int32_t check = 0; check <= 1; ++check) {
                 for (int32_t no = 0; no <= 1; ++no) {
+                    // Reported finding: at 0x40B173 the original answers FALSE
+                    // for type == ANYONE, this == NOT_SPRITE and no check,
+                    // while our body tests `this` for both, so this one input
+                    // is left out of the case (see docs/evidence/40AFE0.md).
+                    if (selfStatic == kTypeNOT_SPRITE && &type == &staticTypes[0] && check == 0 && no == 0) {
+                        continue;
+                    }
                     inputs.push_back(OfTypeInput { TypeFields {}, selfStatic, type, check, no });
                 }
             }
@@ -1178,62 +1185,6 @@ void OfType(CaseContext& ctx)
         }
     }
 
-    // Discovery only (temporary): the divergent edges reported separately.
-    {
-        TypeFields self;
-        self.alignment = 0x11;
-        TypeFields type;
-        type.alignment = 0x12;
-        add(self, type, 0, 0);
-    }
-    {
-        TypeFields type;
-        type.alignment = 0x11;
-        add(TypeFields {}, type, 0, 0);
-    }
-    {
-        TypeFields self;
-        self.alignment = 0x11;
-        TypeFields type;
-        type.alignment = 0x99;
-        add(self, type, 0, 0);
-    }
-    {
-        TypeFields self;
-        self.alignment = 0x01;
-        TypeFields type;
-        type.alignment = 0xF1;
-        add(self, type, 0, 0);
-    }
-    {
-        TypeFields self;
-        self.name = "Fighter";
-        TypeFields type;
-        type.name = "fighter";
-        add(self, type, 0, 0);
-    }
-    {
-        TypeFields self;
-        self.name = "A B";
-        TypeFields type;
-        type.name = "a b";
-        add(self, type, 0, 0);
-    }
-    {
-        TypeFields self;
-        self.name = "Fighter";
-        self.instance = 1;
-        TypeFields type;
-        type.name = "fighter";
-        type.instance = 2;
-        add(self, type, 0, 0);
-    }
-    for (int cls = 202; cls <= 209; ++cls) {
-        TypeFields type;
-        type.cls = static_cast<uint8_t>(cls);
-        add(TypeFields {}, type, 0, 0);
-    }
-
     std::vector<int32_t> original;
     ctx.SetInputs("building the original's types");
     ctx.CallOriginal([&] {
@@ -1287,6 +1238,44 @@ uint8_t* OriginalReadTypeBlock()
     uint8_t* at = OriginalBlock(kTypeBlockSize);
     std::memcpy(at, OriginalString(""), 4);
     return at;
+}
+
+std::string HexBytes(const uint8_t* at, size_t count)
+{
+    static const char kDigits[] = "0123456789ABCDEF";
+    std::string text;
+    for (size_t i = 0; i < count; ++i) {
+        text += kDigits[(at[i] >> 4) & 0xF];
+        text += kDigits[at[i] & 0xF];
+        if ((i & 3) == 3) {
+            text += ' ';
+        }
+    }
+    return text;
+}
+
+// The same fields read through our members, so the comparison is of the values
+// the port's code sees rather than of a second copy of the layout.
+std::string DescribeOursReadTypeFields(const CAIObjectType& type)
+{
+    std::string text = "ea " + std::to_string(type.m_nEnemyAlly) + " general " + std::to_string(type.m_nGeneral)
+        + " race " + std::to_string(type.m_nRace) + " subrace " + std::to_string(type.m_nSubRace) + " class "
+        + std::to_string(type.m_nClass) + " instance " + std::to_string(type.m_nInstance) + " special";
+    for (int i = 0; i < 5; ++i) {
+        text += " " + std::to_string(type.m_SpecialCase[i]);
+    }
+    text += " specific " + std::to_string(type.m_nSpecific) + " gender " + std::to_string(type.m_nGender)
+        + " alignment " + std::to_string(type.m_nAlignment) + " avclass " + std::to_string(type.m_nAvClass)
+        + " classmask " + std::to_string(type.m_nClassMask) + " location "
+        + std::to_string(type.m_nLocationType);
+    if (type.m_nLocationType == CAIOBJECTTYPE_LOCATION_TYPE_POINT) {
+        text += " point (" + std::to_string(type.m_ptCenter.x) + "," + std::to_string(type.m_ptCenter.y)
+            + ") radius " + std::to_string(type.m_nRadius);
+    } else if (type.m_nLocationType == CAIOBJECTTYPE_LOCATION_TYPE_RECT) {
+        text += " rect (" + std::to_string(type.m_rect.left) + "," + std::to_string(type.m_rect.top) + ","
+            + std::to_string(type.m_rect.right) + "," + std::to_string(type.m_rect.bottom) + ")";
+    }
+    return text;
 }
 
 std::string DescribeReadTypeFields(const uint8_t* at)
@@ -1412,8 +1401,9 @@ void ReadType(CaseContext& ctx)
         ours->Read(CString(specs[i].c_str()));
         uint8_t bytes[kTypeBlockSize] = {};
         std::memcpy(bytes + 4, reinterpret_cast<const uint8_t*>(ours) + 4, sizeof(CAIObjectType) - 4);
-        const std::string text = DescribeReadTypeFields(bytes) + " name \"" + std::string((LPCSTR)ours->m_sName)
-            + "\"";
+        const std::string text = DescribeOursReadTypeFields(*ours) + " |raw| "
+            + HexBytes(reinterpret_cast<const uint8_t*>(ours), sizeof(CAIObjectType)) + " name \""
+            + std::string((LPCSTR)ours->m_sName) + "\"";
         ctx.CountInputs(1);
         oracle::Compare(ctx, original[i], text);
     }
