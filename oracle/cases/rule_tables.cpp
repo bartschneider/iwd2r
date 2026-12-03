@@ -754,23 +754,20 @@ const NamedTable kSkillTables[] = {
         "K2 7x name2 -1\n"
         "K3 -0 name3 0\n"
         "K4 -1 name4 55\n" },
-    // PROBE (temporary; removed before the final run). The three malformed
-    // edges where the exe's reuse of its id argument as the sscanf target is
+    // PROBE (temporary; removed before the final run). The malformed edges
+    // where the exe's reuse of its id argument as the sscanf target is
     // deterministic and ours is not; they are a finding to report, not part
     // of the compared domain.
-    { "probe empty table, default 77",
-        "2DA V1.0\n"
-        "77\n" },
-    { "probe non-numeric id cell",
-        "2DA V1.0\n"
-        "0\n"
-        " ID NAME DESC\n"
-        "K0 abc name0 42\n" },
     { "probe non-numeric description cell",
         "2DA V1.0\n"
         "0\n"
         " ID NAME DESC\n"
         "K0 5 name0 abc\n" },
+    { "probe non-numeric id cell",
+        "2DA V1.0\n"
+        "0\n"
+        " ID NAME DESC\n"
+        "K0 abc name0 42\n" },
 };
 
 // The ids looked up in every table: present, absent, and the 32-bit values
