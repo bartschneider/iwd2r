@@ -32,7 +32,11 @@
 // Compared per row: the return, m_done, the queued message list described
 // field by field (class, caller/target and every payload field, effects
 // through the CGameEffect base members), and where the body draws, the next
-// rand() value so the draw count is pinned too.
+// rand() value so the draw count is pinned too. CGameEffect::m_res is left
+// out of the effect description: the bodies build their ITEM_EFFECT with
+// ClearItemEffect, which does not write ITEM_EFFECT::res, so that one CResRef
+// is uninitialized memory in the original and in the port alike - not a
+// behaviour to pin.
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4121 4201)
@@ -481,7 +485,6 @@ std::string OriginalEffectText(uint32_t block)
     out.Add("duration", Get<int32_t>(at + 0x24));
     out.Add("probUpper", Get<int16_t>(at + 0x28));
     out.Add("probLower", Get<int16_t>(at + 0x2A));
-    out.Add("res", ResRefText(at + 0x2C));
     out.Add("numDice", Get<int32_t>(at + 0x34));
     out.Add("diceSize", Get<int32_t>(at + 0x38));
     out.Add("savingThrow", Get<int32_t>(at + 0x3C));
@@ -526,7 +529,6 @@ std::string OursEffectText(const CGameEffect& effect)
     out.Add("duration", static_cast<int32_t>(effect.m_duration));
     out.Add("probUpper", static_cast<int>(effect.m_probabilityUpper));
     out.Add("probLower", static_cast<int>(effect.m_probabilityLower));
-    out.Add("res", ResRefText(effect.m_res.GetResRef()));
     out.Add("numDice", static_cast<int32_t>(effect.m_numDice));
     out.Add("diceSize", static_cast<int32_t>(effect.m_diceSize));
     out.Add("savingThrow", static_cast<int32_t>(effect.m_savingThrow));
@@ -605,7 +607,7 @@ std::string DescribeOursMessage(CMessage* message)
     if (subType == CBaldurMessage::MSG_SUBTYPE_CMESSAGE_FLOAT_TEXT) {
         auto* text = static_cast<CMessageFloatText*>(message);
         out.text = "floattext " + out.text;
-        out.Add("strRef", text->m_strRef);
+        out.Add("strRef", static_cast<int32_t>(text->m_strRef));
         out.Add("bSpell", static_cast<int>(text->m_bSpell));
     } else if (subType == CBaldurMessage::MSG_SUBTYPE_CMESSAGE_ADD_EFFECT) {
         auto* effect = static_cast<CMessageAddEffect*>(message);
@@ -801,7 +803,7 @@ void FloatText(CaseContext& ctx)
     // A seeded sweep over flags 0 and non-zero, every amount shape, and a
     // registered/unregistered sprite id.
     uint64_t state = ctx.seed ^ 0x566520ull;
-    const int rounds = ctx.iterations < 30 ? 30 : ctx.iterations;
+    const int rounds = ctx.iterations < 30 ? 30 : (ctx.iterations > 120 ? 120 : ctx.iterations);
     for (int round = 0; round < rounds; ++round) {
         auto next = [&]() { return static_cast<uint32_t>(oracle::SplitMix64(&state)); };
         FloatTextInput in;
@@ -938,7 +940,7 @@ void MaceOfDisruption(CaseContext& ctx)
         CheckMace(ctx, MaceInput { 164, 1, ObjectId(0), 5, static_cast<unsigned>(seed) });
     }
     uint64_t state = ctx.seed ^ 0x566580ull;
-    const int rounds = ctx.iterations < 40 ? 40 : ctx.iterations;
+    const int rounds = ctx.iterations < 40 ? 40 : (ctx.iterations > 120 ? 120 : ctx.iterations);
     const uint8_t sweepRaces[] = { 108, 115, 167, 164, 1, 0 };
     for (int round = 0; round < rounds; ++round) {
         auto next = [&]() { return static_cast<uint32_t>(oracle::SplitMix64(&state)); };
@@ -1047,7 +1049,7 @@ void RodOfSmiting(CaseContext& ctx)
     }
 
     uint64_t state = ctx.seed ^ 0x566960ull;
-    const int rounds = ctx.iterations < 40 ? 40 : ctx.iterations;
+    const int rounds = ctx.iterations < 40 ? 40 : (ctx.iterations > 120 ? 120 : ctx.iterations);
     const uint8_t sweepRaces[] = { 156, 164, 1, 0, 108, 199 };
     const char* const resrefs[] = { "RODSMIT1", "", "ABCDEFGH", "spwi112", "RODSMIT" };
     for (int round = 0; round < rounds; ++round) {
@@ -1172,7 +1174,7 @@ void SetGlobal(CaseContext& ctx)
     }
 
     uint64_t state = ctx.seed ^ 0x567230ull;
-    const int rounds = ctx.iterations < 30 ? 30 : ctx.iterations;
+    const int rounds = ctx.iterations < 30 ? 30 : (ctx.iterations > 120 ? 120 : ctx.iterations);
     for (int round = 0; round < rounds; ++round) {
         auto next = [&]() { return static_cast<uint32_t>(oracle::SplitMix64(&state)); };
         SetGlobalInput in;

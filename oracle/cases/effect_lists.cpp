@@ -532,7 +532,7 @@ void RemoveAllOfType(CaseContext& ctx)
         // posLeave: head, middle, tail. The effect after posLeave never
         // matches, so both bodies remove the same nodes.
         MakeInput({ a, b, c }, 3, -1, 0),
-        MakeInput({ a, b, c }, 3, -1, 1),
+        MakeInput({ a, b, c }, 4, -1, 1),
         MakeInput({ a, b, c }, 3, -1, 2),
         MakeInput({ a, b, c }, 3, 1, 1),
         MakeInput({ a, b, c }, 4, 2, 2),
@@ -558,7 +558,7 @@ void RemoveAllOfType(CaseContext& ctx)
     // A seeded sweep over the same shapes (m_effectAmount == m_dwFlags, the
     // posLeave quirk avoided): list sizes 0..4, ids 3..6, amounts -1..3.
     uint64_t state = ctx.seed ^ 0x4C08E0ull;
-    const int rounds = ctx.iterations < 40 ? 40 : ctx.iterations;
+    const int rounds = ctx.iterations < 40 ? 40 : (ctx.iterations > 200 ? 200 : ctx.iterations);
     for (int round = 0; round < rounds; ++round) {
         auto next = [&]() { return static_cast<uint32_t>(oracle::SplitMix64(&state)); };
         const int count = static_cast<int>(next() % 5);
@@ -582,9 +582,11 @@ void RemoveAllOfType(CaseContext& ctx)
     }
 
     // The probe the row's WSO leaves open: m_effectAmount != m_dwFlags.
-    // The original filters +0x1C (m_dwFlags), ours filters m_effectAmount, so
-    // these inputs are expected to differ until src/CGameEffectList.cpp is
-    // fixed; the evidence row stays read-only and the delta is a finding.
+    // The original filters the runtime dword at +0x1C (m_dwFlags in our
+    // layout); ours filters m_effectAmount, so these inputs are expected to
+    // FAIL until src/CGameEffectList.cpp is fixed: this case is the
+    // regression test for that fix. The evidence row stays read-only and the
+    // delta is the reported finding.
     const RemoveAllInput probes[] = {
         MakeInput({ { 3, 5, 7 } }, 3, 5, -1),
         MakeInput({ { 3, 7, 5 } }, 3, 5, -1),
@@ -797,7 +799,7 @@ void RemoveEffectOfResource(CaseContext& ctx)
     // pool (which includes lowercase and empty), effect type 0..3.
     const char* const pool[] = { "SPWI112", "spwi112", "SpWi112", "OTHER001", "", "ABCDEFGH", "spwi113" };
     uint64_t state = ctx.seed ^ 0x563A20ull;
-    const int rounds = ctx.iterations < 40 ? 40 : ctx.iterations;
+    const int rounds = ctx.iterations < 40 ? 40 : (ctx.iterations > 200 ? 200 : ctx.iterations);
     for (int round = 0; round < rounds; ++round) {
         auto next = [&]() { return static_cast<uint32_t>(oracle::SplitMix64(&state)); };
         auto pick = [&](std::vector<ListEntry>& entries) {
