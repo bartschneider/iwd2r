@@ -809,7 +809,8 @@ void FloatText(CaseContext& ctx)
         auto next = [&]() { return static_cast<uint32_t>(oracle::SplitMix64(&state)); };
         FloatTextInput in;
         const uint32_t flagsPick = next() % 4;
-        in.flags = flagsPick == 0 ? 0 : flagsPick == 1 ? 1 : static_cast<int>(next());
+        in.flags = flagsPick == 0 ? 0 : flagsPick == 1 ? 1
+                                                       : static_cast<int>(next());
         switch (next() % 5) {
         case 0:
             in.amount = 0;
