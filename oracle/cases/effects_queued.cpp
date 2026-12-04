@@ -417,7 +417,8 @@ void OriginalAddKey(uint8_t* hash, const std::string& name, int32_t value)
     std::strncpy(reinterpret_cast<char*>(variable), name.c_str(), kVariableNameSize);
     Put<int32_t>(variable + kVariableIntValueOffset, value);
     const uint32_t vtable = Get<uint32_t>(hash);
-    reinterpret_cast<AddKeyFn>(static_cast<uintptr_t>(vtable))(hash, nullptr, variable);
+    const uint32_t addKey = Get<uint32_t>(Pointer(vtable));
+    reinterpret_cast<AddKeyFn>(static_cast<uintptr_t>(addKey))(hash, nullptr, variable);
 }
 
 uint8_t* OriginalHash(uint8_t* game)
