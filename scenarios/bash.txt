@@ -394,37 +394,41 @@ shot north4
 # Select All (the keymap's "Multiselect All" is "=" by default, so the key
 # arrives as VK_OEM_PLUS): CInfGame::SelectToolbar takes the multi-character
 # branch (m_group.GetCount() 2 -> state 110; Guard, Attack, Stop, formations).
-# The Attack button (button type 8, x 65 y 463) then sets m_nState 2 and
-# m_iconIndex 12; a click on the locked door queues action 148 and the leader
-# walks to it and bashes.
 key OEM_PLUS
 wait 30
 checkpoint select_all
 shot select_all
+# Bring the second character next to the leader, so the bash group action's
+# non-leader member is beside the door and executes the same action. The map
+# click centres the view on the door area (981,583), then a ground click walks
+# the whole group there; the leader is already at (984,630).
+origin ui
+click 619 566
+wait 60
+click 261 150
+wait 30
+key ESCAPE
+wait 60
+origin screen
+click 330 216
+wait 900
+checkpoint group_at_door
+shot group_at_door
+# Attack button (button type 8, x 65 y 463) -> m_nState 2 / m_iconIndex 12;
+# the click on locked AR1000_Door1 queues action 148 through
+# CGameDoor::OnActionButton's icon-12 arm. The leader rolls d20 + STR
+# modifier against the lock difficulty (0/6 + 9 = 9) and opens it on success.
 click 65 463
 wait 30
 checkpoint attack_mode
 shot attack_mode
-# Bash attempt 1: the door's lock difficulty is 0, so TryBash needs
-# difficulty (0/6 + 9 = 9) < d20 + STR modifier; the d20 draw comes from the
-# AI thread's generator (globals.ai_rng_state in the dump). This attempt
-# fails (the checkpoint keeps the door locked, rng advanced).
-click 65 463
-wait 30
 move 405 120
 wait 5
 click 405 120
-wait 130
-checkpoint bash_failed
-shot bash_failed
-# Bash attempt 2: succeeds; AR1000_Door1 opens (world.doors[] locked 1 -> 0,
-# open 0 -> 1) and the checkpoint pins the two-member party and the draws.
-click 65 463
 wait 30
-move 405 120
-wait 5
-click 405 120
-wait 130
+checkpoint bash_clicked
+shot bash_clicked
+wait 250
 checkpoint door_bashed
 shot door_bashed
 quit
