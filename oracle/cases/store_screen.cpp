@@ -411,7 +411,7 @@ struct ItemSpec {
 struct LineSpec {
     std::string name;
     uint16_t wear = 0;
-    uint16_t usage[3] = { };
+    uint16_t usage[3] = {};
     uint32_t dynamicFlags = 1;
     uint32_t inStock = 1;
     uint32_t storeFlags = 0;
@@ -1447,10 +1447,10 @@ std::vector<PanelPlan> PanelsFor(const EnablePlan& plan)
     panels.push_back(right);
     panels.push_back(bar);
     if (plan.screenWidth != 800) {
-        panels.push_back(PanelPlan { static_cast<uint32_t>(-5), { } });
-        panels.push_back(PanelPlan { static_cast<uint32_t>(-4), { } });
-        panels.push_back(PanelPlan { static_cast<uint32_t>(-3), { } });
-        panels.push_back(PanelPlan { static_cast<uint32_t>(-2), { } });
+        panels.push_back(PanelPlan { static_cast<uint32_t>(-5), {} });
+        panels.push_back(PanelPlan { static_cast<uint32_t>(-4), {} });
+        panels.push_back(PanelPlan { static_cast<uint32_t>(-3), {} });
+        panels.push_back(PanelPlan { static_cast<uint32_t>(-2), {} });
     }
     return panels;
 }
@@ -1769,7 +1769,7 @@ KeyState RunOriginalKey(CaseContext& ctx, const KeyPlan& plan)
     InitScreenVtable();
     WorldSpec spec;
     spec.storeType = plan.storeType;
-    KeyState state = { };
+    KeyState state = {};
     ctx.CallOriginal([&] {
         OriginalWorld world = BuildOriginalWorld(spec);
         uint8_t* screen = world.screen;
