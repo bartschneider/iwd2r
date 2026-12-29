@@ -479,6 +479,7 @@ set(IWD2R_ENGINE_SOURCES
     "src/ScreenLayout.h"
     "src/StateDumpSources.cpp"
     "src/ControllerSources.cpp"
+    "src/CompanionSources.cpp"
     "src/HangReport.cpp"
     "src/TString.cpp"
     "src/TString.h"

@@ -1,0 +1,701 @@
+#include "platform/companion.h"
+
+#include "platform/companion_net.h"
+#include "platform/replay.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <random>
+#include <thread>
+
+namespace platform::companion {
+
+namespace {
+
+    // ---- Shared state -----------------------------------------------------
+
+    struct Runtime {
+        std::mutex mutex;
+        // Guarded by mutex: what the server thread serves.
+        std::string snapshotJson;
+        bool replay = true;
+        bool listening = false;
+        int port = kDefaultPort;
+        std::string token;
+        SnapshotReader reader = nullptr;
+        // Guarded by mutex for reads, written by the main thread.
+        bool enabled = false;
+
+        std::thread thread;
+        std::atomic<bool> stop { false };
+        // Main thread only.
+        std::chrono::steady_clock::time_point lastPump {};
+        bool havePump = false;
+    };
+
+    Runtime& R()
+    {
+        static Runtime runtime;
+        return runtime;
+    }
+
+    // ---- JSON helpers (platform/state_dump.cpp's JsonString) ---------------
+
+    std::string JsonString(const std::string& text)
+    {
+        std::string out = "\"";
+        for (const char ch : text) {
+            const unsigned char c = static_cast<unsigned char>(ch);
+            if (c == '"' || c == '\\') {
+                out += '\\';
+                out += static_cast<char>(c);
+            } else if (c < 0x20 || c >= 0x7F) {
+                char escaped[8];
+                std::snprintf(escaped, sizeof(escaped), "\\u%04x", c);
+                out += escaped;
+            } else {
+                out += static_cast<char>(c);
+            }
+        }
+        return out + "\"";
+    }
+
+    std::string Number(long long value)
+    {
+        return std::to_string(value);
+    }
+
+    bool Bool(bool value)
+    {
+        return value;
+    }
+
+    template <typename T, size_t N>
+    std::string List(const T (&values)[N])
+    {
+        std::string out = "[";
+        for (size_t i = 0; i < N; ++i)
+            out += (i ? ", " : "") + Number(static_cast<long long>(values[i]));
+        return out + "]";
+    }
+
+    // ---- HTTP parsing -----------------------------------------------------
+
+    std::string Trim(const std::string& text)
+    {
+        size_t start = 0;
+        size_t end = text.size();
+        while (start < end && std::isspace(static_cast<unsigned char>(text[start])))
+            ++start;
+        while (end > start && std::isspace(static_cast<unsigned char>(text[end - 1])))
+            --end;
+        return text.substr(start, end - start);
+    }
+
+    std::string Lower(std::string text)
+    {
+        for (char& c : text)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    }
+
+    // The value of parameter name in an application/x-www-form-urlencoded
+    // query string, or "" when absent.
+    std::string QueryParam(const std::string& query, const std::string& name)
+    {
+        size_t pos = 0;
+        while (pos <= query.size()) {
+            size_t amp = query.find('&', pos);
+            if (amp == std::string::npos)
+                amp = query.size();
+            const std::string part = query.substr(pos, amp - pos);
+            const size_t eq = part.find('=');
+            const std::string key = eq == std::string::npos ? part : part.substr(0, eq);
+            if (key == name)
+                return eq == std::string::npos ? std::string() : part.substr(eq + 1);
+            if (amp == query.size())
+                break;
+            pos = amp + 1;
+        }
+        return std::string();
+    }
+
+    const char* StatusText(int status)
+    {
+        switch (status) {
+        case 200:
+            return "OK";
+        case 400:
+            return "Bad Request";
+        case 401:
+            return "Unauthorized";
+        case 404:
+            return "Not Found";
+        case 405:
+            return "Method Not Allowed";
+        case 503:
+            return "Service Unavailable";
+        default:
+            return "Error";
+        }
+    }
+
+    // ---- The embedded Web App ---------------------------------------------
+
+    const std::string kWebApp = R"HTML(<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iwd2r companion</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #17130f; color: #e8dcc4; font: 15px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: baseline; padding: 0.75rem 1rem; background: #241d16; border-bottom: 1px solid #4a3a28; }
+  header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.04em; color: #e0b45c; }
+  #status { margin-left: auto; font-size: 0.8rem; color: #9b8a6e; }
+  main { padding: 1rem; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .card { background: #211a13; border: 1px solid #4a3a28; border-radius: 6px; padding: 0.75rem; min-width: 0; }
+  .card h2 { margin: 0 0 0.4rem; font-size: 1rem; color: #f0e6d2; overflow-wrap: anywhere; }
+  .bar { height: 8px; background: #3a2d20; border-radius: 4px; overflow: hidden; margin: 0.3rem 0 0.45rem; }
+  .bar > span { display: block; height: 100%; background: #7db05a; }
+  .bar.hurt > span { background: #c8553d; }
+  .meta { display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.6rem; font-size: 0.82rem; color: #bfae91; }
+  .meta dt { color: #8d7b60; }
+  .meta dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .wide { grid-column: 1 / -1; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+  th, td { text-align: left; padding: 0.2rem 0.4rem; border-bottom: 1px solid #33281c; }
+  th { color: #8d7b60; font-weight: 500; }
+  #error { color: #e07a5f; padding: 0 1rem; min-height: 1.2rem; }
+  .muted { color: #8d7b60; }
+</style>
+</head>
+<body>
+<header>
+  <h1>IWD2 COMPANION</h1>
+  <span id="where" class="muted">connecting...</span>
+  <span id="status">not connected</span>
+</header>
+<div id="error"></div>
+<main id="app"></main>
+<script>
+(function () {
+  "use strict";
+  var token = new URLSearchParams(location.search).get("t") || "";
+  var app = document.getElementById("app");
+  var where = document.getElementById("where");
+  var status = document.getElementById("status");
+  var errorEl = document.getElementById("error");
+  var lastGood = 0;
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function addMeta(dl, label, value) {
+    dl.appendChild(el("dt", null, label));
+    dl.appendChild(el("dd", null, value));
+  }
+
+  function render(s) {
+    where.textContent = (s.area || "no area") + "  " + s.screen + (s.world_active ? "" : " (menu)");
+    app.textContent = "";
+
+    var party = el("section", "card wide");
+    party.appendChild(el("h2", null, "Party  -  gold " + s.gold));
+    var pt = el("table");
+    var head = el("tr");
+    ["Name", "HP", "Level", "XP", "Pos", "Facing"].forEach(function (h) {
+      head.appendChild(el("th", null, h));
+    });
+    pt.appendChild(head);
+    (s.party || []).forEach(function (m) {
+      var tr = el("tr");
+      var name = m.present ? (m.name || ("#" + m.id)) : ("#" + m.id + " (missing)");
+      tr.appendChild(el("td", null, name));
+      tr.appendChild(el("td", null, m.hp + " / " + m.maxHp));
+      tr.appendChild(el("td", null, String(m.level)));
+      tr.appendChild(el("td", null, String(m.xp)));
+      tr.appendChild(el("td", null, m.x + "," + m.y));
+      tr.appendChild(el("td", null, String(m.facing)));
+      pt.appendChild(tr);
+    });
+    party.appendChild(pt);
+    app.appendChild(party);
+
+    (s.party || []).forEach(function (m) {
+      var card = el("section", "card");
+      card.appendChild(el("h2", null, m.present ? (m.name || ("#" + m.id)) : ("#" + m.id)));
+      var pct = m.maxHp > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.maxHp))) : 0;
+      var bar = el("div", "bar" + (pct < 35 ? " hurt" : ""));
+      var fill = el("span");
+      fill.style.width = pct + "%";
+      bar.appendChild(fill);
+      card.appendChild(bar);
+      var dl = el("dl", "meta");
+      addMeta(dl, "HP", m.hp + " / " + m.maxHp);
+      addMeta(dl, "Position", m.x + ", " + m.y);
+      addMeta(dl, "Action", String(m.action));
+      addMeta(dl, "Modal", String(m.modal));
+      addMeta(dl, "Morale", String(m.morale));
+      addMeta(dl, "Gold", String(m.gold));
+      addMeta(dl, "XP / level", m.xp + " / " + m.level);
+      card.appendChild(dl);
+      app.appendChild(card);
+    });
+
+    var enemies = el("section", "card wide");
+    enemies.appendChild(el("h2", null, "Enemies (" + (s.enemies || []).length + ")"));
+    var et = el("table");
+    var eh = el("tr");
+    ["Name", "HP", "Pos"].forEach(function (h) {
+      eh.appendChild(el("th", null, h));
+    });
+    et.appendChild(eh);
+    (s.enemies || []).forEach(function (e) {
+      var tr = el("tr");
+      tr.appendChild(el("td", null, e.name || ("#" + e.id)));
+      tr.appendChild(el("td", null, e.hp + " / " + e.maxHp));
+      tr.appendChild(el("td", null, e.x + "," + e.y));
+      et.appendChild(tr);
+    });
+    enemies.appendChild(et);
+    app.appendChild(enemies);
+  }
+
+  function poll() {
+    fetch("/api/snapshot?t=" + encodeURIComponent(token), { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) return r.json().then(function (b) { throw new Error((b && b.error) || ("HTTP " + r.status)); });
+        return r.json();
+      })
+      .then(function (s) {
+        lastGood = Date.now();
+        errorEl.textContent = "";
+        status.textContent = "live";
+        render(s);
+      })
+      .catch(function (e) {
+        errorEl.textContent = "snapshot: " + e.message + (token ? "" : " (open this page with ?t=<token>)");
+        status.textContent = lastGood ? ("stale " + Math.round((Date.now() - lastGood) / 1000) + "s") : "not connected";
+      })
+      .then(function () { setTimeout(poll, 500); });
+  }
+  poll();
+})();
+</script>
+</body>
+</html>
+)HTML";
+
+    // ---- Server thread ----------------------------------------------------
+
+    void ServeConnection(Runtime& r, net::Handle client)
+    {
+        std::string head;
+        if (!net::ReadRequestHead(client, &head)) {
+            net::CloseClient(client);
+            return;
+        }
+        HttpRequest request;
+        std::string response;
+        if (!ParseHttpRequest(head, &request)) {
+            response = BuildHttpResponse(400, "application/json", "{\"error\":\"bad request\"}", false);
+        } else {
+            std::string snapshot;
+            bool replay = true;
+            std::string token;
+            {
+                std::lock_guard<std::mutex> lock(r.mutex);
+                snapshot = r.snapshotJson;
+                replay = r.replay;
+                token = r.token;
+            }
+            response = HandleHttpRequest(request, token, snapshot, replay);
+        }
+        net::SendAll(client, response);
+        net::CloseClient(client);
+    }
+
+    void ServerMain(Runtime& r, net::Listener listener)
+    {
+        while (!r.stop.load()) {
+            const net::Handle client = listener.accept(100);
+            if (client != net::kInvalid)
+                ServeConnection(r, client);
+        }
+        listener.Close();
+    }
+
+    bool StartServer(Runtime& r)
+    {
+        net::Listener listener;
+        int boundPort = 0;
+        if (!net::ListenLoopback(r.port, &listener, &boundPort))
+            return false;
+        r.port = boundPort;
+        r.stop.store(false);
+        r.listening = true;
+        r.thread = std::thread(ServerMain, std::ref(r), listener);
+        return true;
+    }
+
+} // namespace
+
+// ---- Pure functions --------------------------------------------------------
+
+bool ParseEnabled(const char* text, bool* enabled)
+{
+    if (enabled)
+        *enabled = false;
+    if (!text)
+        return false;
+    std::string value = Lower(Trim(text));
+    if (value.empty())
+        return false;
+    if (value == "on" || value == "1" || value == "true" || value == "yes") {
+        if (enabled)
+            *enabled = true;
+        return true;
+    }
+    if (value == "off" || value == "0" || value == "false" || value == "no")
+        return true;
+    return false;
+}
+
+bool ParsePort(const char* text, int* port)
+{
+    if (port)
+        *port = kDefaultPort;
+    if (!text)
+        return true;
+    const std::string value = Trim(text);
+    if (value.empty())
+        return true;
+    if (value.size() > 5)
+        return false;
+    int parsed = 0;
+    for (const char c : value) {
+        if (c < '0' || c > '9')
+            return false;
+        parsed = parsed * 10 + (c - '0');
+    }
+    if (parsed < 1 || parsed > 65535)
+        return false;
+    if (port)
+        *port = parsed;
+    return true;
+}
+
+std::string GenerateToken()
+{
+    std::random_device device;
+    static const char kHex[] = "0123456789abcdef";
+    std::string token;
+    token.reserve(32);
+    // 16 bytes from two 32-bit draws each; random_device is seeded by the OS.
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t value = device();
+        for (int shift = 28; shift >= 0; shift -= 4)
+            token += kHex[(value >> shift) & 0xF];
+    }
+    return token;
+}
+
+std::string ToJson(const Snapshot& snapshot)
+{
+    std::string party = "[";
+    for (size_t i = 0; i < snapshot.party.size(); ++i) {
+        const Member& m = snapshot.party[i];
+        party += std::string(i ? ", " : "") + "{\"id\": " + Number(m.id)
+            + ", \"present\": " + (m.present ? "true" : "false")
+            + ", \"name\": " + JsonString(m.present ? m.name : std::string())
+            + ", \"x\": " + Number(m.x) + ", \"y\": " + Number(m.y)
+            + ", \"hp\": " + Number(m.hp) + ", \"max_hp\": " + Number(m.maxHp)
+            + ", \"action\": " + Number(m.action) + ", \"modal\": " + Number(m.modal)
+            + ", \"facing\": " + Number(m.facing) + ", \"morale\": " + Number(m.morale)
+            + ", \"xp\": " + Number(m.xp) + ", \"gold\": " + Number(m.gold)
+            + ", \"level\": " + Number(m.level)
+            + ", \"skills\": " + List(m.skills) + "}";
+    }
+    party += "]";
+    std::string enemies = "[";
+    for (size_t i = 0; i < snapshot.enemies.size(); ++i) {
+        const Enemy& e = snapshot.enemies[i];
+        enemies += std::string(i ? ", " : "") + "{\"id\": " + Number(e.id)
+            + ", \"name\": " + JsonString(e.name)
+            + ", \"x\": " + Number(e.x) + ", \"y\": " + Number(e.y)
+            + ", \"hp\": " + Number(e.hp) + ", \"max_hp\": " + Number(e.maxHp) + "}";
+    }
+    enemies += "]";
+    std::string doors = "[";
+    for (size_t i = 0; i < snapshot.doors.size(); ++i) {
+        const Door& d = snapshot.doors[i];
+        doors += std::string(i ? ", " : "") + "{\"name\": " + JsonString(d.name)
+            + ", \"open\": " + (d.open ? "true" : "false")
+            + ", \"locked\": " + (d.locked ? "true" : "false") + "}";
+    }
+    doors += "]";
+    return "{\"replay\": " + std::string(snapshot.replay ? "true" : "false")
+        + ", \"ready\": " + (snapshot.ready ? "true" : "false")
+        + ", \"has_game\": " + (snapshot.hasGame ? "true" : "false")
+        + ", \"screen\": " + JsonString(snapshot.screen)
+        + ", \"world_active\": " + (Bool(snapshot.worldActive) ? std::string("true") : std::string("false"))
+        + ", \"area\": " + JsonString(snapshot.area)
+        + ", \"explored\": " + Number(snapshot.exploredCount)
+        + ", \"gold\": " + Number(snapshot.partyGold)
+        + ", \"container\": " + Number(snapshot.container)
+        + ", \"dialog_active\": " + Number(snapshot.dialogActive)
+        + ", \"party\": " + party
+        + ", \"enemies\": " + enemies
+        + ", \"doors\": " + doors + "}";
+}
+
+bool ParseHttpRequest(const std::string& head, HttpRequest* out)
+{
+    if (!out || head.find("\r\n\r\n") == std::string::npos)
+        return false;
+    *out = HttpRequest();
+    const size_t lineEnd = head.find("\r\n");
+    const std::string requestLine = lineEnd == std::string::npos ? head : head.substr(0, lineEnd);
+    // METHOD SP TARGET SP VERSION
+    const size_t sp1 = requestLine.find(' ');
+    if (sp1 == std::string::npos || sp1 == 0)
+        return false;
+    const size_t sp2 = requestLine.find(' ', sp1 + 1);
+    if (sp2 == std::string::npos || sp2 == sp1 + 1)
+        return false;
+    out->method = requestLine.substr(0, sp1);
+    out->target = requestLine.substr(sp1 + 1, sp2 - sp1 - 1);
+    const std::string version = requestLine.substr(sp2 + 1);
+    if (version.compare(0, 5, "HTTP/") != 0)
+        return false;
+    if (out->target.empty() || out->target[0] != '/')
+        return false;
+    const size_t question = out->target.find('?');
+    if (question == std::string::npos) {
+        out->path = out->target;
+        out->query.clear();
+    } else {
+        out->path = out->target.substr(0, question);
+        out->query = out->target.substr(question + 1);
+    }
+    out->token = QueryParam(out->query, "t");
+    bool http11 = version == "HTTP/1.1";
+    out->keepAlive = http11;
+    // Headers.
+    size_t pos = lineEnd == std::string::npos ? head.size() : lineEnd + 2;
+    while (pos < head.size()) {
+        size_t next = head.find("\r\n", pos);
+        if (next == std::string::npos)
+            next = head.size();
+        const std::string line = head.substr(pos, next - pos);
+        pos = next + 2;
+        if (line.empty())
+            break;
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos)
+            continue;
+        const std::string key = Lower(Trim(line.substr(0, colon)));
+        const std::string value = Trim(line.substr(colon + 1));
+        if (key == "x-companion-token" && !value.empty())
+            out->token = value;
+        else if (key == "connection") {
+            const std::string lower = Lower(value);
+            if (lower == "close")
+                out->keepAlive = false;
+            else if (lower == "keep-alive")
+                out->keepAlive = true;
+        }
+    }
+    return true;
+}
+
+bool TokenMatches(const std::string& expected, const std::string& provided)
+{
+    if (expected.empty() || expected.size() != provided.size())
+        return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < expected.size(); ++i)
+        diff |= static_cast<unsigned char>(expected[i] ^ provided[i]);
+    return diff == 0;
+}
+
+std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly)
+{
+    std::string out = "HTTP/1.1 " + std::to_string(status) + " " + StatusText(status) + "\r\n";
+    out += std::string("Content-Type: ") + (contentType ? contentType : "text/plain") + "\r\n";
+    out += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+    out += "Cache-Control: no-store\r\n";
+    out += "X-Content-Type-Options: nosniff\r\n";
+    out += "Connection: close\r\n";
+    if (status == 405)
+        out += "Allow: GET, HEAD\r\n";
+    out += "\r\n";
+    if (!headOnly)
+        out += body;
+    return out;
+}
+
+std::string HandleHttpRequest(const HttpRequest& request, const std::string& expectedToken,
+    const std::string& snapshotJson, bool replayActive)
+{
+    const bool head = request.method == "HEAD";
+    if (request.method != "GET" && !head)
+        return BuildHttpResponse(405, "application/json", "{\"error\": \"method not allowed\"}", false);
+    if (!TokenMatches(expectedToken, request.token))
+        return BuildHttpResponse(401, "application/json", "{\"error\": \"unauthorized\"}", head);
+    if (request.path == "/")
+        return BuildHttpResponse(200, "text/html; charset=utf-8", WebAppHtml(), head);
+    if (request.path == "/api/snapshot") {
+        if (replayActive)
+            return BuildHttpResponse(503, "application/json", "{\"error\": \"replay active\"}", head);
+        return BuildHttpResponse(200, "application/json", snapshotJson.empty() ? std::string("{}") : snapshotJson, head);
+    }
+    return BuildHttpResponse(404, "application/json", "{\"error\": \"not found\"}", head);
+}
+
+const std::string& WebAppHtml() { return kWebApp; }
+
+// ---- Server lifecycle ------------------------------------------------------
+
+void SetSnapshotReader(SnapshotReader reader)
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    R().reader = reader;
+}
+
+bool ReadSnapshotTest(Snapshot* snapshot)
+{
+    SnapshotReader reader = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(R().mutex);
+        reader = R().reader;
+    }
+    if (!snapshot || !reader)
+        return false;
+    *snapshot = Snapshot();
+    reader(snapshot);
+    return true;
+}
+
+void SetPort(int port)
+{
+    // 0 asks the OS for a free port (tests).
+    if (port < 0 || port > 65535)
+        return;
+    Runtime& r = R();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    if (!r.listening)
+        r.port = port;
+}
+
+int Port()
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    return R().port;
+}
+
+const std::string& Token()
+{
+    return R().token;
+}
+
+bool Enabled()
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    return R().enabled;
+}
+
+bool Listening()
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    return R().listening;
+}
+
+void SetEnabled(bool enabled)
+{
+    Runtime& r = R();
+    if (!enabled) {
+        r.stop.store(true);
+        if (r.thread.joinable())
+            r.thread.join();
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.enabled = false;
+        r.listening = false;
+        r.replay = true;
+        r.snapshotJson.clear();
+        r.token.clear();
+        r.havePump = false;
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        if (r.enabled)
+            return;
+        if (r.token.empty())
+            r.token = GenerateToken();
+    }
+    if (!StartServer(r)) {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        std::fprintf(stderr, "iwd2r: companion: could not listen on 127.0.0.1:%d\n", r.port);
+        r.token.clear();
+        return;
+    }
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.enabled = true;
+    r.replay = true;
+    r.havePump = false;
+    std::fprintf(stderr, "iwd2r: companion: http://127.0.0.1:%d/?t=%s\n", r.port, r.token.c_str());
+}
+
+void Pump()
+{
+    Runtime& r = R();
+    SnapshotReader reader = nullptr;
+    int port = kDefaultPort;
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        if (!r.enabled || !r.listening)
+            return;
+        reader = r.reader;
+        port = r.port;
+    }
+    (void)port;
+    const bool replay = platform::replay::Active();
+    const auto now = std::chrono::steady_clock::now();
+    if (!replay && r.havePump && now - r.lastPump < std::chrono::milliseconds(250))
+        return;
+    r.lastPump = now;
+    r.havePump = true;
+    if (replay) {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.replay = true;
+        r.snapshotJson.clear();
+        return;
+    }
+    Snapshot snapshot;
+    snapshot.replay = false;
+    if (reader)
+        reader(&snapshot);
+    const std::string json = ToJson(snapshot);
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.replay = false;
+    r.snapshotJson = json;
+}
+
+void Shutdown()
+{
+    SetEnabled(false);
+}
+
+} // namespace platform::companion

@@ -15,6 +15,7 @@
 #include "ScreenLayout.h"
 #include "platform/area_pack.h"
 #include "platform/backdrop.h"
+#include "platform/companion.h"
 #include "platform/creature_pack.h"
 #include "platform/gamepad.h"
 #include "platform/map_layer.h"
@@ -207,6 +208,28 @@ int iwd2r_main(int argc, char** argv)
     }
     platform::gamepad::SetEnabled(controller);
 
+    // Program Options/Companion (off, the default, or on) and Companion Port
+    // (default 48620): the read-only companion server (platform/companion.h,
+    // issue #384 P3). Off, nothing listens and nothing is read; no build
+    // option is needed.
+    char companionText[32];
+    GetPrivateProfileStringA("Program Options", "Companion", "off", companionText, sizeof(companionText), ".\\Icewind2.ini");
+    bool companion = false;
+    if (!platform::companion::ParseEnabled(companionText, &companion)) {
+        std::cerr << "iwd2r: Companion=" << companionText << " is not on or off; using off" << std::endl;
+    }
+    char companionPortText[32];
+    GetPrivateProfileStringA("Program Options", "Companion Port", "", companionPortText, sizeof(companionPortText), ".\\Icewind2.ini");
+    int companionPort = platform::companion::kDefaultPort;
+    if (!platform::companion::ParsePort(companionPortText, &companionPort)) {
+        std::cerr << "iwd2r: Companion Port=" << companionPortText << " is not a port 1..65535; using " << platform::companion::kDefaultPort << std::endl;
+        companionPort = platform::companion::kDefaultPort;
+    }
+    if (companion) {
+        platform::companion::SetPort(companionPort);
+        platform::companion::SetEnabled(true);
+    }
+
     // Program Options/HD Pack=<folder>: the pack's movies, chapter screens,
     // portraits, maps and interface (platform/movie.h, backdrop.h, portraits.h,
     // area_pack.h, ui_pack.h).
@@ -288,5 +311,6 @@ int iwd2r_main(int argc, char** argv)
             std::cerr << "iwd2r: an engine thread did not end in time" << std::endl;
         }
     }
+    platform::companion::Shutdown();
     return rc;
 }

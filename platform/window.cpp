@@ -6,6 +6,7 @@
 #include "platform/window.h"
 #include "platform/crash.h"
 
+#include "platform/companion.h"
 #include "platform/creature_pack.h"
 #include "platform/data_dir.h"
 #include "platform/gamepad.h"
@@ -469,6 +470,9 @@ void PumpEvents()
     // The optional gamepad (platform/gamepad.h): its virtual cursor and
     // synthetic keys are published for the engine's input thread.
     platform::gamepad::Pump();
+    // The optional companion server (platform/companion.h): refreshes the
+    // read-only snapshot for the server thread. Nothing in the replay mode.
+    platform::companion::Pump();
 }
 
 void EnqueueMessage(UINT message, WPARAM wParam, LPARAM lParam)
