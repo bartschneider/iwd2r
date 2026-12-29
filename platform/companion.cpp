@@ -7,8 +7,13 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <thread>
@@ -19,6 +24,12 @@ namespace {
 
     // ---- Shared state -----------------------------------------------------
 
+    struct AssetJob {
+        bool done = false;
+        bool ok = false;
+        std::vector<unsigned char> png;
+    };
+
     struct Runtime {
         std::mutex mutex;
         // Guarded by mutex: what the server thread serves.
@@ -28,6 +39,12 @@ namespace {
         int port = kDefaultPort;
         std::string token;
         SnapshotReader reader = nullptr;
+        AssetDecoder assetDecoder = nullptr;
+        // The asset requests the server thread is waiting on; the main thread
+        // decodes them in Pump and notifies assetCv.
+        std::map<std::string, std::shared_ptr<AssetJob>> pendingAssets;
+        std::condition_variable assetCv;
+        std::string cacheDir;
         // Guarded by mutex for reads, written by the main thread.
         bool enabled = false;
 
@@ -82,6 +99,213 @@ namespace {
         for (size_t i = 0; i < N; ++i)
             out += (i ? ", " : "") + Number(static_cast<long long>(values[i]));
         return out + "]";
+    }
+
+    std::string ItemsJson(const std::vector<Item>& items)
+    {
+        std::string out = "[";
+        for (size_t i = 0; i < items.size(); ++i) {
+            const Item& item = items[i];
+            out += std::string(i ? ", " : "") + "{\"slot\": " + Number(item.slot)
+                + ", \"resref\": " + JsonString(item.resref)
+                + ", \"name\": " + JsonString(item.name)
+                + ", \"icon\": " + JsonString(item.icon) + "}";
+        }
+        return out + "]";
+    }
+
+    std::string SpellsJson(const std::vector<Spell>& spells)
+    {
+        std::string out = "[";
+        for (size_t i = 0; i < spells.size(); ++i) {
+            const Spell& spell = spells[i];
+            out += std::string(i ? ", " : "") + "{\"list\": " + Number(spell.list)
+                + ", \"level\": " + Number(spell.level)
+                + ", \"id\": " + Number(spell.id)
+                + ", \"flags\": " + Number(spell.flags)
+                + ", \"resref\": " + JsonString(spell.resref)
+                + ", \"name\": " + JsonString(spell.name)
+                + ", \"icon\": " + JsonString(spell.icon)
+                + ", \"memorized\": " + Number(spell.memorized)
+                + ", \"castable\": " + Number(spell.castable) + "}";
+        }
+        return out + "]";
+    }
+
+    std::string JournalJson(const std::vector<JournalEntry>& journal)
+    {
+        std::string out = "[";
+        for (size_t i = 0; i < journal.size(); ++i) {
+            const JournalEntry& entry = journal[i];
+            out += std::string(i ? ", " : "") + "{\"chapter\": " + Number(entry.chapter)
+                + ", \"strref\": " + Number(entry.strref)
+                + ", \"time\": " + Number(entry.time)
+                + ", \"type\": " + Number(entry.type)
+                + ", \"character\": " + Number(entry.character)
+                + ", \"text\": " + JsonString(entry.text) + "}";
+        }
+        return out + "]";
+    }
+
+    // ---- Asset decode cache (platform thread side) -------------------------
+
+    std::string DefaultCacheDir()
+    {
+        namespace fs = std::filesystem;
+        const char* home = std::getenv("IWD2R_HOME");
+        if (home && *home)
+            return (fs::path(home) / "companion-cache").string();
+#ifdef _WIN32
+        const char* local = std::getenv("LOCALAPPDATA");
+        if (local && *local)
+            return (fs::path(local) / "iwd2r" / "companion-cache").string();
+#endif
+        const char* temp = std::getenv("TMPDIR");
+        if (!temp || !*temp)
+            temp = std::getenv("TEMP");
+        if (temp && *temp)
+            return (fs::path(temp) / "companion-cache").string();
+        std::error_code ec;
+        const fs::path dir = fs::temp_directory_path(ec);
+        if (!ec && !dir.empty())
+            return (dir / "companion-cache").string();
+        return (fs::path(".") / "companion-cache").string();
+    }
+
+    std::string CacheDirOf(const Runtime& r)
+    {
+        return r.cacheDir.empty() ? DefaultCacheDir() : r.cacheDir;
+    }
+
+    std::string CachePath(const std::string& dir, const std::string& name)
+    {
+        return (std::filesystem::path(dir) / (name + ".png")).string();
+    }
+
+    bool ReadFileBytes(const std::string& path, std::string* bytes)
+    {
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (!f)
+            return false;
+        bytes->clear();
+        char part[16384];
+        for (size_t n = 0; (n = std::fread(part, 1, sizeof(part), f)) > 0;)
+            bytes->append(part, n);
+        std::fclose(f);
+        return !bytes->empty();
+    }
+
+    bool WriteFileBytes(const std::string& path, const std::vector<unsigned char>& bytes)
+    {
+        std::error_code ec;
+        const std::filesystem::path target(path);
+        if (target.has_parent_path())
+            std::filesystem::create_directories(target.parent_path(), ec);
+        const std::string temp = path + ".tmp";
+        std::FILE* f = std::fopen(temp.c_str(), "wb");
+        if (!f)
+            return false;
+        const bool written = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+        const bool closed = std::fclose(f) == 0;
+        if (!written || !closed) {
+            std::filesystem::remove(temp, ec);
+            return false;
+        }
+        std::filesystem::rename(temp, target, ec);
+        if (ec) {
+            std::error_code ignored;
+            std::filesystem::remove(target, ignored);
+            ec.clear();
+            std::filesystem::rename(temp, target, ec);
+        }
+        if (ec) {
+            std::filesystem::remove(temp, ec);
+            return false;
+        }
+        return true;
+    }
+
+    void CancelPendingAssetsLocked(Runtime& r)
+    {
+        for (auto& entry : r.pendingAssets) {
+            entry.second->done = true;
+            entry.second->ok = false;
+        }
+        r.pendingAssets.clear();
+        r.assetCv.notify_all();
+    }
+
+    void ProcessPendingAssets(Runtime& r)
+    {
+        AssetDecoder decoder = nullptr;
+        std::string dir;
+        std::vector<std::pair<std::string, std::shared_ptr<AssetJob>>> jobs;
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            decoder = r.assetDecoder;
+            if (!decoder || r.pendingAssets.empty())
+                return;
+            dir = CacheDirOf(r);
+            for (const auto& entry : r.pendingAssets) {
+                if (!entry.second->done)
+                    jobs.emplace_back(entry.first, entry.second);
+            }
+        }
+        for (const auto& jobEntry : jobs) {
+            const std::string& name = jobEntry.first;
+            const std::shared_ptr<AssetJob>& job = jobEntry.second;
+            std::vector<unsigned char> png;
+            const bool ok = decoder(name, &png) && !png.empty();
+            if (ok)
+                WriteFileBytes(CachePath(dir, name), png);
+            {
+                std::lock_guard<std::mutex> lock(r.mutex);
+                job->ok = ok;
+                job->png = ok ? std::move(png) : std::vector<unsigned char>();
+                job->done = true;
+                const auto it = r.pendingAssets.find(name);
+                if (it != r.pendingAssets.end() && it->second == job)
+                    r.pendingAssets.erase(it);
+            }
+            r.assetCv.notify_all();
+        }
+    }
+
+    AssetResponse ResolveAsset(Runtime& r, const std::string& name)
+    {
+        std::string dir;
+        AssetDecoder decoder = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            dir = CacheDirOf(r);
+            decoder = r.assetDecoder;
+        }
+        std::string cached;
+        if (ReadFileBytes(CachePath(dir, name), &cached))
+            return { 200, cached, "" };
+        if (!decoder)
+            return { 503, "", "asset decoder unavailable" };
+
+        std::shared_ptr<AssetJob> job;
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            const auto it = r.pendingAssets.find(name);
+            if (it == r.pendingAssets.end()) {
+                job = std::make_shared<AssetJob>();
+                r.pendingAssets.emplace(name, job);
+            } else {
+                job = it->second;
+            }
+        }
+        std::unique_lock<std::mutex> lock(r.mutex);
+        r.assetCv.wait_for(lock, std::chrono::milliseconds(5000), [&] {
+            return job->done || r.stop.load() || !r.enabled;
+        });
+        if (!job->done)
+            return { 503, "", "asset not ready" };
+        if (!job->ok)
+            return { 404, "", "asset not found" };
+        return { 200, std::string(job->png.begin(), job->png.end()), "" };
     }
 
     // ---- HTTP parsing -----------------------------------------------------
@@ -174,6 +398,16 @@ namespace {
   th { color: #8d7b60; font-weight: 500; }
   #error { color: #e07a5f; padding: 0 1rem; min-height: 1.2rem; }
   .muted { color: #8d7b60; }
+  .subhead { margin: 0.7rem 0 0.25rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: #8d7b60; }
+  ul.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
+  ul.list li { display: flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; min-width: 0; }
+  ul.list li span { overflow-wrap: anywhere; }
+  img.icon { width: 28px; height: 28px; flex: none; object-fit: contain; image-rendering: pixelated; }
+  .slot { color: #8d7b60; font-size: 0.72rem; margin-left: auto; flex: none; }
+  .journal-entry { padding: 0.35rem 0; border-bottom: 1px solid #33281c; }
+  .journal-entry:last-child { border-bottom: 0; }
+  .journal-meta { font-size: 0.72rem; color: #8d7b60; }
+  .journal-text { white-space: pre-wrap; font-size: 0.85rem; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -193,6 +427,9 @@ namespace {
   var status = document.getElementById("status");
   var errorEl = document.getElementById("error");
   var lastGood = 0;
+  var assets = {};
+  var fetching = {};
+  var lists = ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "wizard", "domain"];
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -204,6 +441,48 @@ namespace {
   function addMeta(dl, label, value) {
     dl.appendChild(el("dt", null, label));
     dl.appendChild(el("dd", null, value));
+  }
+
+  // Decoded PNGs come from the game's own data through /api/asset; keep each
+  // blob for the page so a 500 ms snapshot poll never fetches it again.
+  function ensureAsset(name) {
+    if (!name || assets[name] !== undefined || fetching[name]) return;
+    fetching[name] = true;
+    fetch("/api/asset?t=" + encodeURIComponent(token) + "&name=" + encodeURIComponent(name), { cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 404) {
+          assets[name] = null;
+          delete fetching[name];
+          return null;
+        }
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.blob().then(function (b) {
+          assets[name] = URL.createObjectURL(b);
+          delete fetching[name];
+        });
+      })
+      .catch(function () { delete fetching[name]; });
+  }
+
+  function assetIcon(name) {
+    ensureAsset(name);
+    var img = el("img", "icon");
+    img.alt = "";
+    if (assets[name]) img.src = assets[name];
+    return img;
+  }
+
+  function listSection(title, entries, renderEntry) {
+    var wrap = document.createElement("div");
+    wrap.appendChild(el("div", "subhead", title + " (" + entries.length + ")"));
+    var ul = el("ul", "list");
+    entries.forEach(function (entry) {
+      var li = el("li");
+      renderEntry(li, entry);
+      ul.appendChild(li);
+    });
+    wrap.appendChild(ul);
+    return wrap;
   }
 
   function render(s) {
@@ -250,8 +529,37 @@ namespace {
       addMeta(dl, "Gold", String(m.gold));
       addMeta(dl, "XP / level", m.xp + " / " + m.level);
       card.appendChild(dl);
+      if (m.inventory && m.inventory.length) {
+        card.appendChild(listSection("Inventory", m.inventory, function (li, item) {
+          if (item.icon) li.appendChild(assetIcon(item.icon));
+          li.appendChild(el("span", null, item.name || item.resref));
+          li.appendChild(el("span", "slot", "#" + item.slot));
+        }));
+      }
+      if (m.spells && m.spells.length) {
+        card.appendChild(listSection("Spells", m.spells, function (li, spell) {
+          if (spell.icon) li.appendChild(assetIcon(spell.icon));
+          var label = (spell.name || spell.resref) + "  L" + (spell.level + 1) + " " + (lists[spell.list] || "spell");
+          if (spell.memorized || spell.castable) label += " " + spell.castable + "/" + spell.memorized;
+          li.appendChild(el("span", null, label));
+        }));
+      }
       app.appendChild(card);
     });
+
+    var journal = el("section", "card wide");
+    journal.appendChild(el("h2", null, "Journal (" + (s.journal || []).length + ")"));
+    if (!s.journal || !s.journal.length) {
+      journal.appendChild(el("div", "muted", "No journal entries."));
+    } else {
+      s.journal.forEach(function (entry) {
+        var row = el("div", "journal-entry");
+        row.appendChild(el("div", "journal-meta", "Chapter " + entry.chapter + "  -  type " + entry.type));
+        row.appendChild(el("div", "journal-text", entry.text || "(empty)"));
+        journal.appendChild(row);
+      });
+    }
+    app.appendChild(journal);
 
     var enemies = el("section", "card wide");
     enemies.appendChild(el("h2", null, "Enemies (" + (s.enemies || []).length + ")"));
@@ -320,7 +628,8 @@ namespace {
                 replay = r.replay;
                 token = r.token;
             }
-            response = HandleHttpRequest(request, token, snapshot, replay);
+            const AssetLookup assets = [&r](const std::string& name) { return ResolveAsset(r, name); };
+            response = HandleHttpRequest(request, token, snapshot, replay, assets);
         }
         net::SendAll(client, response);
         net::CloseClient(client);
@@ -425,7 +734,9 @@ std::string ToJson(const Snapshot& snapshot)
             + ", \"facing\": " + Number(m.facing) + ", \"morale\": " + Number(m.morale)
             + ", \"xp\": " + Number(m.xp) + ", \"gold\": " + Number(m.gold)
             + ", \"level\": " + Number(m.level)
-            + ", \"skills\": " + List(m.skills) + "}";
+            + ", \"skills\": " + List(m.skills)
+            + ", \"inventory\": " + ItemsJson(m.inventory)
+            + ", \"spells\": " + SpellsJson(m.spells) + "}";
     }
     party += "]";
     std::string enemies = "[";
@@ -457,7 +768,8 @@ std::string ToJson(const Snapshot& snapshot)
         + ", \"dialog_active\": " + Number(snapshot.dialogActive)
         + ", \"party\": " + party
         + ", \"enemies\": " + enemies
-        + ", \"doors\": " + doors + "}";
+        + ", \"doors\": " + doors
+        + ", \"journal\": " + JournalJson(snapshot.journal) + "}";
 }
 
 bool ParseHttpRequest(const std::string& head, HttpRequest* out)
@@ -530,6 +842,23 @@ bool TokenMatches(const std::string& expected, const std::string& provided)
     return diff == 0;
 }
 
+bool NormalizeAssetName(const std::string& raw, std::string* name)
+{
+    if (raw.empty() || raw.size() > 8)
+        return false;
+    std::string normalized;
+    normalized.reserve(raw.size());
+    for (const char ch : raw) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (!std::isalnum(c) && c != '_')
+            return false;
+        normalized += static_cast<char>(std::toupper(c));
+    }
+    if (name)
+        *name = normalized;
+    return true;
+}
+
 std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly)
 {
     std::string out = "HTTP/1.1 " + std::to_string(status) + " " + StatusText(status) + "\r\n";
@@ -547,7 +876,7 @@ std::string BuildHttpResponse(int status, const char* contentType, const std::st
 }
 
 std::string HandleHttpRequest(const HttpRequest& request, const std::string& expectedToken,
-    const std::string& snapshotJson, bool replayActive)
+    const std::string& snapshotJson, bool replayActive, const AssetLookup& assetLookup)
 {
     const bool head = request.method == "HEAD";
     if (request.method != "GET" && !head)
@@ -560,6 +889,19 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
         if (replayActive)
             return BuildHttpResponse(503, "application/json", "{\"error\": \"replay active\"}", head);
         return BuildHttpResponse(200, "application/json", snapshotJson.empty() ? std::string("{}") : snapshotJson, head);
+    }
+    if (request.path == "/api/asset") {
+        if (replayActive)
+            return BuildHttpResponse(503, "application/json", "{\"error\": \"replay active\"}", head);
+        std::string name;
+        if (!NormalizeAssetName(QueryParam(request.query, "name"), &name))
+            return BuildHttpResponse(400, "application/json", "{\"error\": \"bad asset name\"}", head);
+        const AssetResponse asset = assetLookup ? assetLookup(name) : AssetResponse();
+        if (asset.status == 200)
+            return BuildHttpResponse(200, "image/png", asset.png, head);
+        const std::string error = asset.error.empty() ? "asset not found" : asset.error;
+        return BuildHttpResponse(asset.status == 200 ? 404 : asset.status, "application/json",
+            "{\"error\": " + JsonString(error) + "}", head);
     }
     return BuildHttpResponse(404, "application/json", "{\"error\": \"not found\"}", head);
 }
@@ -586,6 +928,40 @@ bool ReadSnapshotTest(Snapshot* snapshot)
     *snapshot = Snapshot();
     reader(snapshot);
     return true;
+}
+
+void SetAssetDecoder(AssetDecoder decoder)
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    R().assetDecoder = decoder;
+}
+
+bool DecodeAssetTest(const std::string& raw, std::vector<unsigned char>* png)
+{
+    std::string name;
+    if (!png || !NormalizeAssetName(raw, &name))
+        return false;
+    AssetDecoder decoder = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(R().mutex);
+        decoder = R().assetDecoder;
+    }
+    if (!decoder)
+        return false;
+    png->clear();
+    return decoder(name, png) && !png->empty();
+}
+
+void SetCacheDir(const std::string& dir)
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    R().cacheDir = dir;
+}
+
+std::string CacheDir()
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    return CacheDirOf(R());
 }
 
 void SetPort(int port)
@@ -626,14 +1002,18 @@ void SetEnabled(bool enabled)
 {
     Runtime& r = R();
     if (!enabled) {
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            r.enabled = false;
+            r.replay = true;
+            r.snapshotJson.clear();
+            CancelPendingAssetsLocked(r);
+        }
         r.stop.store(true);
         if (r.thread.joinable())
             r.thread.join();
         std::lock_guard<std::mutex> lock(r.mutex);
-        r.enabled = false;
         r.listening = false;
-        r.replay = true;
-        r.snapshotJson.clear();
         r.token.clear();
         r.havePump = false;
         return;
@@ -672,17 +1052,23 @@ void Pump()
     }
     (void)port;
     const bool replay = platform::replay::Active();
-    const auto now = std::chrono::steady_clock::now();
-    if (!replay && r.havePump && now - r.lastPump < std::chrono::milliseconds(250))
-        return;
-    r.lastPump = now;
-    r.havePump = true;
     if (replay) {
         std::lock_guard<std::mutex> lock(r.mutex);
         r.replay = true;
         r.snapshotJson.clear();
+        CancelPendingAssetsLocked(r);
+        r.lastPump = std::chrono::steady_clock::now();
+        r.havePump = true;
         return;
     }
+    // Asset requests wait for the main thread: decode them every pump, not
+    // only on the snapshot's 250 ms cadence.
+    ProcessPendingAssets(r);
+    const auto now = std::chrono::steady_clock::now();
+    if (r.havePump && now - r.lastPump < std::chrono::milliseconds(250))
+        return;
+    r.lastPump = now;
+    r.havePump = true;
     Snapshot snapshot;
     snapshot.replay = false;
     if (reader)

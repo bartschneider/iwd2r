@@ -10,18 +10,22 @@
 // JSON snapshot the main thread published; the engine's objects are read on
 // the main thread from platform::companion::Pump (called from
 // platform::window::PumpEvents), through src/CompanionSources.cpp, under
-// THREAD_1 shares like the gamepad's read side. Nothing is read or
-// published while the replay mode is active (platform/replay.h).
+// THREAD_1 shares like the gamepad's read side. /api/asset?name=<resource>
+// decodes one BAM cell from the player's own data through the engine's own
+// CVidCell FX path (src/CompanionAssets.cpp), again on the main thread in
+// Pump, and caches the PNG locally. Nothing is read, decoded or published
+// while the replay mode is active (platform/replay.h).
 //
 // Pairing: a random 32-hex-character token is generated when the companion
 // starts and printed on stderr as
 //   iwd2r: companion: http://127.0.0.1:<port>/?t=<token>
 // Every request must carry it as the query parameter t (the Web App keeps it
-// from its own URL and forwards it to /api/snapshot) or as the
+// from its own URL and forwards it to /api/snapshot and /api/asset) or as the
 // X-Companion-Token header. A missing or wrong token gets 401.
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,6 +44,40 @@ bool ParsePort(const char* text, int* port);
 
 // A random 32-hex-character pairing token.
 std::string GenerateToken();
+
+// One item a party member carries: the engine's equipment slot (0..50; 0..14
+// worn and quick slots, 18..41 the 24 personal inventory slots, 43..50 the
+// weapon sets), its resref, display name and icon BAM resref.
+struct Item {
+    int slot = -1;
+    std::string resref;
+    std::string name;
+    std::string icon;
+};
+
+// One spell in a party member's spellbook (a known spell, with its memorized
+// and castable counts; list is the class list's name or "domain").
+struct Spell {
+    int list = 0;
+    int level = 0;
+    uint32_t id = 0;
+    uint32_t flags = 0;
+    std::string resref;
+    std::string name;
+    std::string icon;
+    int memorized = 0;
+    int castable = 0;
+};
+
+// One journal entry (all chapters together).
+struct JournalEntry {
+    int chapter = 0;
+    uint32_t strref = 0;
+    int time = 0;
+    int type = 0;
+    int character = 0xFF;
+    std::string text;
+};
 
 // One party member as the snapshot reports it. present is false while the
 // member's id does not resolve to a sprite; the numeric fields are then 0
@@ -60,6 +98,8 @@ struct Member {
     uint32_t gold = 0;
     int level = 0;
     int skills[64] = {};
+    std::vector<Item> inventory;
+    std::vector<Spell> spells;
 };
 
 // One non-party sprite visible on the world screen's area lists.
@@ -97,6 +137,7 @@ struct Snapshot {
     std::vector<Member> party;
     std::vector<Enemy> enemies;
     std::vector<Door> doors;
+    std::vector<JournalEntry> journal;
     int32_t container = -1;
     int dialogActive = 0;
 };
@@ -126,10 +167,24 @@ bool TokenMatches(const std::string& expected, const std::string& provided);
 // Cache-Control: no-store. A HEAD request gets the headers with no body.
 std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly);
 
-// The router: token check, GET/HEAD only, / (the Web App), /api/snapshot.
-// Pure.
+// A resource name from /api/asset?name=: 1..8 letters, digits or underscores,
+// upper-cased (the engine's RESREF_SIZE). False for anything else.
+bool NormalizeAssetName(const std::string& raw, std::string* name);
+
+// What the asset lookup answered. status is 200 with png set, or 404/503 with
+// error set (a JSON error message).
+struct AssetResponse {
+    int status = 404;
+    std::string png;
+    std::string error;
+};
+using AssetLookup = std::function<AssetResponse(const std::string& name)>;
+
+// The router: token check, GET/HEAD only, / (the Web App), /api/snapshot and
+// /api/asset?name=<resource> (GET/HEAD, token-checked, 503 during replay;
+// assetLookup may be empty, which answers 404). Pure.
 std::string HandleHttpRequest(const HttpRequest& request, const std::string& expectedToken,
-    const std::string& snapshotJson, bool replayActive);
+    const std::string& snapshotJson, bool replayActive, const AssetLookup& assetLookup = AssetLookup());
 
 // The embedded Web App: one HTML page, plain JS, no external dependency.
 const std::string& WebAppHtml();
@@ -139,9 +194,27 @@ const std::string& WebAppHtml();
 using SnapshotReader = void (*)(Snapshot* snapshot);
 void SetSnapshotReader(SnapshotReader reader);
 
+// The engine's asset renderer (src/CompanionAssets.cpp): decodes one BAM
+// resource from the player's own data through CVidCell's FX path and returns
+// PNG bytes. Called on the main thread by Pump, never on the server thread.
+using AssetDecoder = bool (*)(const std::string& name, std::vector<unsigned char>* png);
+void SetAssetDecoder(AssetDecoder decoder);
+
 // Tests only: fills snapshot from the engine's reader (when registered).
 // False when no reader is registered.
 bool ReadSnapshotTest(Snapshot* snapshot);
+
+// Tests only: runs the registered asset decoder on the calling thread.
+// False when no decoder is registered or it cannot decode name.
+bool DecodeAssetTest(const std::string& name, std::vector<unsigned char>* png);
+
+// Where decoded assets are cached (one PNG per resource, never inside the
+// repo or the game's data folder): $IWD2R_HOME/companion-cache when
+// IWD2R_HOME is set, else %LOCALAPPDATA%\iwd2r\companion-cache on Windows and
+// $TMPDIR/companion-cache (or the system temp folder) elsewhere. SetCacheDir
+// overrides it (tests use a temporary folder).
+void SetCacheDir(const std::string& dir);
+std::string CacheDir();
 
 // The server. SetPort and SetEnabled are called once from src/main.cpp
 // before the engine starts; tests may flip them between cases. SetEnabled

@@ -117,7 +117,7 @@ bool ListenLoopback(int port, Listener* listener, int* boundPort)
         CloseNative(s);
         return false;
     }
-    if (listen(s, 4) != 0) {
+    if (listen(s, 32) != 0) {
         CloseNative(s);
         return false;
     }

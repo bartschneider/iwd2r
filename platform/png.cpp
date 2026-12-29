@@ -31,24 +31,24 @@ void PutChunk(std::vector<unsigned char>& out, const char* type, const unsigned 
     PutU32(out, static_cast<uint32_t>(crc));
 }
 
-}
-
-namespace platform {
-
-bool WritePng(const char* path, const uint32_t* xrgb, int width, int height, int pitchBytes)
+// The common encoder. rgba is false for XRGB8888 as 8-bit RGB (colour type
+// 2), true for ARGB8888 as 8-bit RGBA (colour type 6). Filter type 0 (None)
+// before each row.
+bool Encode(const uint32_t* pixels, int width, int height, int pitchBytes, bool rgba, std::vector<unsigned char>* out)
 {
-    if (!path || !xrgb || width <= 0 || height <= 0 || pitchBytes < width * 4)
+    if (!pixels || !out || width <= 0 || height <= 0 || pitchBytes < width * 4)
         return false;
-
-    // Filter type 0 (None) before each row of R, G, B bytes.
-    const size_t rowBytes = static_cast<size_t>(width) * 3 + 1;
+    const int channels = rgba ? 4 : 3;
+    const size_t rowBytes = static_cast<size_t>(width) * static_cast<size_t>(channels) + 1;
     std::vector<unsigned char> raw(rowBytes * static_cast<size_t>(height));
     for (int y = 0; y < height; y++) {
-        const uint32_t* row = reinterpret_cast<const uint32_t*>(reinterpret_cast<const unsigned char*>(xrgb) + static_cast<size_t>(y) * static_cast<size_t>(pitchBytes));
+        const uint32_t* row = reinterpret_cast<const uint32_t*>(reinterpret_cast<const unsigned char*>(pixels) + static_cast<size_t>(y) * static_cast<size_t>(pitchBytes));
         unsigned char* dst = raw.data() + static_cast<size_t>(y) * rowBytes;
         *dst++ = 0;
         for (int x = 0; x < width; x++) {
             const uint32_t p = row[x];
+            if (rgba)
+                *dst++ = static_cast<unsigned char>(p >> 24);
             *dst++ = static_cast<unsigned char>(p >> 16);
             *dst++ = static_cast<unsigned char>(p >> 8);
             *dst++ = static_cast<unsigned char>(p);
@@ -65,13 +65,38 @@ bool WritePng(const char* path, const uint32_t* xrgb, int width, int height, int
     PutU32(ihdr, static_cast<uint32_t>(width));
     PutU32(ihdr, static_cast<uint32_t>(height));
     ihdr.push_back(8); // bit depth
-    ihdr.push_back(2); // colour type: RGB
+    ihdr.push_back(rgba ? 6 : 2); // colour type: RGBA or RGB
     ihdr.push_back(0); // deflate
     ihdr.push_back(0); // adaptive filtering
     ihdr.push_back(0); // no interlace
     PutChunk(png, "IHDR", ihdr.data(), ihdr.size());
     PutChunk(png, "IDAT", compressed.data(), compressedSize);
     PutChunk(png, "IEND", nullptr, 0);
+    *out = std::move(png);
+    return true;
+}
+
+}
+
+namespace platform {
+
+bool EncodePng(const uint32_t* xrgb, int width, int height, int pitchBytes, std::vector<unsigned char>* out)
+{
+    return Encode(xrgb, width, height, pitchBytes, false, out);
+}
+
+bool EncodePngRgba(const uint32_t* argb, int width, int height, int pitchBytes, std::vector<unsigned char>* out)
+{
+    return Encode(argb, width, height, pitchBytes, true, out);
+}
+
+bool WritePng(const char* path, const uint32_t* xrgb, int width, int height, int pitchBytes)
+{
+    if (!path)
+        return false;
+    std::vector<unsigned char> png;
+    if (!EncodePng(xrgb, width, height, pitchBytes, &png))
+        return false;
 
     std::FILE* f = std::fopen(path, "wb");
     if (!f)

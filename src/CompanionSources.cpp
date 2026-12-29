@@ -24,19 +24,25 @@
 #include "CGameObjectArray.h"
 #include "CGameSprite.h"
 #include "CInfGame.h"
+#include "CItem.h"
 #include "CScreenWorld.h"
+#include "CSpell.h"
 #include "platform/companion.h"
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <unordered_set>
 
 namespace {
 
 using platform::companion::Door;
 using platform::companion::Enemy;
+using platform::companion::Item;
+using platform::companion::JournalEntry;
 using platform::companion::Member;
 using platform::companion::Snapshot;
+using platform::companion::Spell;
 
 // A CGameObject held under a THREAD_1 share, the CGameArea::Render pattern
 // (see src/ControllerSources.cpp). The AI thread may delete objects, so a
@@ -138,6 +144,98 @@ const char* ScreenName(CBaldurChitin* chitin)
     return name;
 }
 
+std::string ResRefString(const CResRef& resRef)
+{
+    const CString text = resRef.GetResRefStr();
+    return std::string(static_cast<const char*>(text));
+}
+
+// A TLK string through the same table the screens use (journal entries and
+// item/spell names; user journal entries live in its override table too).
+std::string FetchText(STRREF strRef)
+{
+    if (!g_pBaldurChitin || strRef == 0 || strRef == static_cast<STRREF>(-1))
+        return std::string();
+    STR_RES strRes;
+    if (!g_pBaldurChitin->GetTlkTable().Fetch(strRef, strRes))
+        return std::string();
+    return std::string(static_cast<const char*>(strRes.szText));
+}
+
+// The personal inventory and equipment slots the sprite carries: all 51
+// non-null CItem pointers of CGameSpriteEquipment::m_items, read under the
+// same THREAD_1 share as the rest of the sprite. CItem's own accessors demand
+// and release the item resource.
+void ReadInventory(CGameSprite* sprite, Member* member)
+{
+    for (int slot = 0; slot < CGameSpriteEquipment::NUM_SLOT; ++slot) {
+        CItem* item = sprite->m_equipment.m_items[slot];
+        if (!item)
+            continue;
+        Item out;
+        out.slot = slot;
+        out.resref = ResRefString(item->GetResRef());
+        if (out.resref.empty())
+            continue;
+        out.name = FetchText(item->GetGenericName());
+        out.icon = ResRefString(item->GetItemIcon());
+        member->inventory.push_back(out);
+    }
+}
+
+void AppendSpell(CInfGame* game, const CGameSpriteSpellListEntry& entry, int list, int level, Member* member)
+{
+    if (!game->m_spells.m_pList || entry.m_nID >= game->m_spells.m_nCount)
+        return;
+    const CResRef& resRef = game->m_spells.m_pList[entry.m_nID];
+    Spell spell;
+    spell.list = list;
+    spell.level = level;
+    spell.id = entry.m_nID;
+    spell.flags = entry.field_C;
+    spell.memorized = static_cast<int>(entry.field_4);
+    spell.castable = static_cast<int>(entry.field_8);
+    spell.resref = ResRefString(resRef);
+    if (!spell.resref.empty()) {
+        CSpell cSpell;
+        cSpell.SetResRef(resRef, TRUE, TRUE);
+        if (cSpell.Demand() && cSpell.pRes != NULL) {
+            spell.name = FetchText(cSpell.GetGenericName());
+            BYTE iconResRef[RESREF_SIZE] = {};
+            if (cSpell.GetIcon(iconResRef)) {
+                std::string icon = ResRefString(CResRef(iconResRef));
+                // CUIControlButtonSpellbookSpell::SetSpell swaps the icon
+                // resref's last character for 'C' before loading the cell.
+                if (!icon.empty()) {
+                    icon.back() = 'C';
+                    spell.icon = icon;
+                }
+            }
+        }
+        cSpell.Release();
+    }
+    member->spells.push_back(spell);
+}
+
+// Every known spell per spellbook class list (index 0..6: bard, cleric,
+// druid, paladin, ranger, sorcerer, wizard) and the domain list (7), at each
+// of the nine spell levels; the list entries carry the memorized and castable
+// counts the spellbook shows.
+void ReadSpells(CInfGame* game, CGameSprite* sprite, Member* member)
+{
+    for (UINT list = 0; list < CSPELLLIST_NUM_CLASSES; ++list) {
+        const CGameSpriteGroupedSpellList& grouped = sprite->m_spells.m_spellsByClass[list];
+        for (UINT level = 0; level < CSPELLLIST_MAX_LEVELS; ++level) {
+            for (const CGameSpriteSpellListEntry& entry : grouped.m_lists[level].m_List)
+                AppendSpell(game, entry, static_cast<int>(list), static_cast<int>(level), member);
+        }
+    }
+    for (UINT level = 0; level < CSPELLLIST_MAX_LEVELS; ++level) {
+        for (const CGameSpriteSpellListEntry& entry : sprite->m_domainSpells.m_lists[level].m_List)
+            AppendSpell(game, entry, static_cast<int>(CSPELLLIST_NUM_CLASSES), static_cast<int>(level), member);
+    }
+}
+
 void ReadParty(CInfGame* game, Snapshot* out)
 {
     SHORT count = game->m_nCharacters;
@@ -170,8 +268,36 @@ void ReadParty(CInfGame* game, Snapshot* out)
             member.level = sprite->m_baseStats.m_characterLevel;
             for (int k = 0; k < 64; ++k)
                 member.skills[k] = sprite->m_derivedStats.m_nSkills[k];
+            ReadInventory(sprite, &member);
+            ReadSpells(game, sprite, &member);
         }
         out->party.push_back(member);
+    }
+}
+
+// The party journal: every chapter's entries (CGameJournal::m_aChapters),
+// in list order, with their TLK text.
+void ReadJournal(CInfGame* game, Snapshot* out)
+{
+    const int chapters = game->m_cJournal.m_aChapters.GetSize();
+    for (int chapter = 0; chapter < chapters; ++chapter) {
+        auto list = game->m_cJournal.m_aChapters.GetAt(chapter);
+        if (!list)
+            continue;
+        POSITION pos = list->GetHeadPosition();
+        while (pos != NULL) {
+            const CGameJournalEntry* entry = list->GetNext(pos);
+            if (!entry)
+                continue;
+            JournalEntry outEntry;
+            outEntry.chapter = chapter;
+            outEntry.strref = entry->m_strText;
+            outEntry.time = entry->m_nTime;
+            outEntry.type = entry->m_wType;
+            outEntry.character = entry->m_bCharacter;
+            outEntry.text = FetchText(entry->m_strText);
+            out->journal.push_back(outEntry);
+        }
     }
 }
 
@@ -287,6 +413,7 @@ void ReadSnapshot(Snapshot* out)
     out->partyGold = game->m_gameSave.m_nPartyGold;
     ReadParty(game, out);
     ReadArea(game, out->worldActive, out);
+    ReadJournal(game, out);
     if (out->worldActive && chitin->m_pEngineWorld)
         out->dialogActive = chitin->m_pEngineWorld->m_internalLoadedDialog.field_54 != 0 ? 1 : 0;
 }
