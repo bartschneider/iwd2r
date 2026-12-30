@@ -1703,7 +1703,8 @@ function padStatusInfo() {
   var hzRaw = p.hz !== undefined ? p.hz : (p.rate !== undefined ? p.rate : (p.udp_hz !== undefined ? p.udp_hz : (p.packets_hz !== undefined ? p.packets_hz : (p.packet_rate !== undefined ? p.packet_rate : 60))));
   var hz = Number(hzRaw);
   if (!isFinite(hz) || hz <= 0) hz = 60;
-  var pktsRaw = p.packets !== undefined ? p.packets
+  var pktsRaw = p.packetsSent !== undefined ? p.packetsSent
+    : (p.packets !== undefined ? p.packets
     : (p.pkts !== undefined ? p.pkts
     : (p.tx !== undefined ? p.tx
     : (p.tx_packets !== undefined ? p.tx_packets
@@ -1711,7 +1712,7 @@ function padStatusInfo() {
     : (p.tx_pkts !== undefined ? p.tx_pkts
     : (p.packet_count !== undefined ? p.packet_count
     : (p.packetCount !== undefined ? p.packetCount
-    : (p.frames !== undefined ? p.frames : 0))))))));
+    : (p.frames !== undefined ? p.frames : 0)))))))));
   var pkts = Number(pktsRaw);
   if (!isFinite(pkts) || pkts < 0) pkts = 0;
   var hzText = (Math.round(hz * 10) / 10) + " Hz";
