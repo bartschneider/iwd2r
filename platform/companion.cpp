@@ -148,7 +148,8 @@ namespace {
                 + ", \"icon\": " + JsonString(spell.icon)
                 + ", \"memorized\": " + Number(spell.memorized)
                 + ", \"castable\": " + Number(spell.castable)
-                + ", \"targeted\": " + (spell.targeted ? "true" : "false") + "}";
+                + ", \"targeted\": " + (spell.targeted ? "true" : "false")
+                + ", \"desc\": " + JsonString(spell.desc) + "}";
         }
         return out + "]";
     }
@@ -1378,7 +1379,7 @@ std::string AssetCacheKey(const AssetRequest& request, bool hd)
     // Encoder version prefix: bump whenever the encoded PNG bytes for the same
     // request change, so stale companion-cache files on disk are never served.
     // v2: RGBA scanlines written in R, G, B, A order (v1 wrote A, R, G, B).
-    const std::string version = "v2_";
+    const std::string version = "v3_";
     const std::string type = request.type.empty() ? std::string("bam") : request.type;
     if (type == "bam" && request.frame == 0 && !request.hasCrop && request.mask.empty() && !hd)
         return version + request.name;

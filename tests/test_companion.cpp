@@ -31,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -363,7 +364,7 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     CHECK(json.find("\"xp\": 2000, \"gold\": 5, \"level\": 4") != std::string::npos);
     CHECK(json.find("\"skills\": [3, 0,") != std::string::npos);
     CHECK(json.find("\"inventory\": [{\"slot\": 14, \"resref\": \"AX1H01\", \"name\": \"Battle \\\"Axe\\\"\", \"icon\": \"IAX1H01\"}]") != std::string::npos);
-    CHECK(json.find("\"spells\": [{\"list\": 1, \"level\": 0, \"id\": 42, \"flags\": 0, \"resref\": \"SPPR101\", \"name\": \"Cure Light Wounds\", \"icon\": \"SPPR101C\", \"memorized\": 3, \"castable\": 2, \"targeted\": true}, {\"list\": 1, \"level\": 1, \"id\": 43, \"flags\": 0, \"resref\": \"SPPR201\", \"name\": \"Passive\", \"icon\": \"\", \"memorized\": 0, \"castable\": 0, \"targeted\": false}]") != std::string::npos);
+    CHECK(json.find("\"spells\": [{\"list\": 1, \"level\": 0, \"id\": 42, \"flags\": 0, \"resref\": \"SPPR101\", \"name\": \"Cure Light Wounds\", \"icon\": \"SPPR101C\", \"memorized\": 3, \"castable\": 2, \"targeted\": true, \"desc\": \"\"}, {\"list\": 1, \"level\": 1, \"id\": 43, \"flags\": 0, \"resref\": \"SPPR201\", \"name\": \"Passive\", \"icon\": \"\", \"memorized\": 0, \"castable\": 0, \"targeted\": false, \"desc\": \"\"}]") != std::string::npos);
     CHECK(json.find("\"journal\": [{\"chapter\": 1, \"strref\": 61530, \"time\": 1234, \"type\": 2, \"character\": 255, \"text\": \"A\\\\B\\u000aC\"}]") != std::string::npos);
     // The second member does not resolve to a sprite: empty name and zeros.
     CHECK(json.find("{\"id\": 999, \"present\": false, \"name\": \"\", \"x\": 0") != std::string::npos);
@@ -886,7 +887,7 @@ TEST_CASE("companion: /api/asset serves cached PNGs with the token", "[companion
     const std::string dir = UniqueTempDir("cache");
     std::filesystem::create_directories(dir);
     const uint32_t pixels[4] = { 0x00FF0000, 0x0000FF00, 0x000000FF, 0x00FFFFFF };
-    const std::string file = (std::filesystem::path(dir) / "v2_CACHEME.png").string();
+    const std::string file = (std::filesystem::path(dir) / "v3_CACHEME.png").string();
     REQUIRE(platform::WritePng(file.c_str(), pixels, 2, 2, 8));
     {
         std::ifstream in(file, std::ios::binary);
@@ -1117,7 +1118,7 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     CHECK(StartsWith(assetResponse, "HTTP/1.1 200 OK\r\n"));
     CHECK(assetResponse.find("Content-Type: image/png") != std::string::npos);
     CHECK(assetResponse.find(std::string("\x89PNG\r\n\x1a\n", 8)) != std::string::npos);
-    CHECK(std::filesystem::exists(std::filesystem::path(cacheDir) / ("v2_" + assetName + ".png")));
+    CHECK(std::filesystem::exists(std::filesystem::path(cacheDir) / ("v3_" + assetName + ".png")));
     SetEnabled(false);
     SetCacheDir("");
     {
@@ -1170,6 +1171,21 @@ TEST_CASE("companion: the Web App is the live seven-view real-asset app", "[comp
     CHECK(html.find("spell.targeted === false") != std::string::npos);
     CHECK(html.find("\"passive\"") != std::string::npos);
     CHECK(html.find("<!doctype html>") != std::string::npos);
+    // Handheld typography floor: no CSS font-size below 15px anywhere.
+    size_t pos = 0;
+    int minFont = 999;
+    while ((pos = html.find("font-size:", pos)) != std::string::npos) {
+        const int value = std::atoi(html.c_str() + pos + 10);
+        if (value > 0 && value < minFont)
+            minFont = value;
+        ++pos;
+    }
+    CHECK(minFont >= 15);
+    // Handheld polish contracts.
+    CHECK(html.find("CAMP &amp; HEAL (TV)") != std::string::npos);
+    CHECK(html.find("TV-side · P4c") == std::string::npos);
+    CHECK(html.find("clip-path:ellipse(46% 45% at 50% 50%)") != std::string::npos);
+    CHECK(html.find("<span class=\"pk\">X</span>") != std::string::npos);
 }
 
 TEST_CASE("companion: the snapshot JSON carries P4a-UI world and member fields", "[companion]")
@@ -1266,12 +1282,13 @@ TEST_CASE("companion: /api/asset requests parse, cache keys separate types and H
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&mask=diamond", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=MAPICONS&frame=-1", &request, &error));
 
-    // Cache keys include the encoder version (v2: RGBA byte order), type,
-    // frame, crop, mask and the HD flag; old v1 caches are never served.
+    // Cache keys include the encoder version (v3: RGBA byte order + inset
+    // oval mask), type, frame, crop, mask and the HD flag; old caches are
+    // never served.
     AssetRequest plain;
     plain.name = "SPWI101C";
-    CHECK(AssetCacheKey(plain, false) == "v2_SPWI101C");
-    CHECK(AssetCacheKey(plain, true) != "v2_SPWI101C");
+    CHECK(AssetCacheKey(plain, false) == "v3_SPWI101C");
+    CHECK(AssetCacheKey(plain, true) != "v3_SPWI101C");
     CHECK(AssetCacheKey(plain, true).find("hd") != std::string::npos);
     AssetRequest frame;
     frame.name = "MAPICONS";

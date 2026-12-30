@@ -475,8 +475,12 @@ void ApplyMask(Image* image, const std::string& mask)
         return;
     const double cx = image->width * 0.5;
     const double cy = image->height * 0.5;
-    const double rx = (mask == "circle" ? std::min(image->width, image->height) : image->width) * 0.5;
-    const double ry = (mask == "circle" ? std::min(image->width, image->height) : image->height) * 0.5;
+    // The oval buttons are cut from MOS slices whose crop box still carries
+    // stone/background corners just outside the drawn ellipse. Inset the oval
+    // mask ~4-5% so zero corner pixels survive (the CSS ellipse matches 46%/45%).
+    const bool oval = mask != "circle";
+    const double rx = (oval ? image->width * 0.46 : std::min(image->width, image->height) * 0.5);
+    const double ry = (oval ? image->height * 0.45 : std::min(image->width, image->height) * 0.5);
     if (rx <= 0 || ry <= 0)
         return;
     const double minR = std::min(rx, ry);

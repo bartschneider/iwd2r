@@ -79,6 +79,7 @@ struct Spell {
     std::string resref;
     std::string name;
     std::string icon;
+    std::string desc; // TLK generic description when available
     int memorized = 0;
     int castable = 0;
     bool targeted = false; // ability action type is 1, 3 or 4 (target_arm can arm it)

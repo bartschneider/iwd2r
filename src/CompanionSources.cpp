@@ -315,6 +315,9 @@ void AppendSpell(CInfGame* game, CGameSprite* sprite, const CGameSpriteSpellList
         cSpell.SetResRef(resRef, TRUE, TRUE);
         if (cSpell.Demand() && cSpell.pRes != NULL) {
             spell.name = FetchText(cSpell.GetGenericName());
+            if (spell.name.empty())
+                spell.name = spell.resref;
+            spell.desc = FetchText(cSpell.GetDescription());
             BYTE iconResRef[RESREF_SIZE] = {};
             if (cSpell.GetIcon(iconResRef)) {
                 std::string icon = ResRefString(CResRef(iconResRef));
