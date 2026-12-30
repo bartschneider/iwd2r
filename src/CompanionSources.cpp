@@ -19,6 +19,7 @@
 #include "CBaldurChitin.h"
 #include "CBaldurEngine.h"
 #include "CGameArea.h"
+#include "CGameContainer.h"
 #include "CGameDialog.h"
 #include "CGameDoor.h"
 #include "CGameObjectArray.h"
@@ -27,6 +28,7 @@
 #include "CItem.h"
 #include "CScreenWorld.h"
 #include "CSpell.h"
+#include "CompanionTargeting.h"
 #include "platform/companion.h"
 
 #include <cstdint>
@@ -36,6 +38,7 @@
 
 namespace {
 
+using platform::companion::Container;
 using platform::companion::Door;
 using platform::companion::Enemy;
 using platform::companion::Item;
@@ -343,10 +346,20 @@ void ReadArea(CInfGame* game, bool worldActive, Snapshot* out)
                 if ((door->m_dwFlags & 0x80) != 0 && (door->m_dwFlags & 0x100) == 0)
                     continue;
                 Door d;
+                d.id = static_cast<int32_t>(id);
                 d.name.assign(door->m_scriptName, strnlen(door->m_scriptName, SCRIPTNAME_SIZE));
                 d.open = (door->m_dwFlags & 0x1) != 0;
                 d.locked = (door->m_dwFlags & 0x2) != 0;
                 out->doors.push_back(d);
+            } else if (object->m_objectType == CGameObject::TYPE_CONTAINER) {
+                const CGameContainer* container = static_cast<const CGameContainer*>(object);
+                if (container->m_bDeleteMe)
+                    continue;
+                Container c;
+                c.id = static_cast<int32_t>(id);
+                c.name.assign(container->m_scriptName, strnlen(container->m_scriptName, SCRIPTNAME_SIZE));
+                c.kind = container->m_nPileVidCell > 0 ? "pile" : "container";
+                out->containers.push_back(c);
             } else if (object->m_objectType == CGameObject::TYPE_SPRITE) {
                 if (IsPartyMember(game, id))
                     continue;
@@ -373,9 +386,22 @@ void ReadArea(CInfGame* game, bool worldActive, Snapshot* out)
                 const LONG id = static_cast<LONG>(reinterpret_cast<INT_PTR>(list->GetNext(listPos)));
                 SharedObject shared(objects, id);
                 CGameObject* object = shared.get();
-                if (!object || object->m_objectType != CGameObject::TYPE_SPRITE)
+                if (!object || !IsExplored(area, object->m_pos))
                     continue;
-                if (!IsExplored(area, object->m_pos) || IsPartyMember(game, id))
+                if (object->m_objectType == CGameObject::TYPE_CONTAINER) {
+                    const CGameContainer* container = static_cast<const CGameContainer*>(object);
+                    if (container->m_bDeleteMe)
+                        continue;
+                    Container c;
+                    c.id = static_cast<int32_t>(id);
+                    c.name.assign(container->m_scriptName, strnlen(container->m_scriptName, SCRIPTNAME_SIZE));
+                    c.kind = container->m_nPileVidCell > 0 ? "pile" : "container";
+                    out->containers.push_back(c);
+                    continue;
+                }
+                if (object->m_objectType != CGameObject::TYPE_SPRITE)
+                    continue;
+                if (IsPartyMember(game, id))
                     continue;
                 const CGameSprite* sprite = static_cast<const CGameSprite*>(object);
                 if (sprite->m_baseStats.m_hitPoints <= 0 || !sprite->m_canBeSeen)
@@ -414,8 +440,11 @@ void ReadSnapshot(Snapshot* out)
     ReadParty(game, out);
     ReadArea(game, out->worldActive, out);
     ReadJournal(game, out);
-    if (out->worldActive && chitin->m_pEngineWorld)
-        out->dialogActive = chitin->m_pEngineWorld->m_internalLoadedDialog.field_54 != 0 ? 1 : 0;
+    if (out->worldActive) {
+        if (chitin->m_pEngineWorld)
+            out->dialogActive = chitin->m_pEngineWorld->m_internalLoadedDialog.field_54 != 0 ? 1 : 0;
+        companion_targeting::Read(&out->targeting);
+    }
 }
 
 const bool g_companionReaderRegistered = (platform::companion::SetSnapshotReader(&ReadSnapshot), true);

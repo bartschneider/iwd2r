@@ -1,18 +1,25 @@
 #define NOMINMAX
 #include <catch2/catch_test_macros.hpp>
 
+#include "CAIAction.h"
+#include "CAIGroup.h"
 #include "CBaldurChitin.h"
 #include "CBaldurEngine.h"
+#include "CButtonData.h"
+#include "CGameAIBase.h"
 #include "CGameArea.h"
 #include "CGameJournal.h"
 #include "CGameSprite.h"
 #include "CInfGame.h"
+#include "CInfinity.h"
 #include "CScreenOptions.h"
 #include "CScreenWorld.h"
+#include "CompanionTargeting.h"
 #include "engine_world.h"
 #include "platform/companion.h"
 #include "platform/companion_net.h"
 #include "platform/png.h"
+#include "platform/replay.h"
 #include "render_surfaces.h"
 
 #include <algorithm>
@@ -36,12 +43,16 @@ struct CompanionGuard {
 };
 
 // One HTTP request over loopback, returning the raw response (Connection: close).
-std::string HttpExchange(int port, const std::string& method, const std::string& target, const std::string& tokenHeader = std::string())
+std::string HttpExchange(int port, const std::string& method, const std::string& target, const std::string& tokenHeader = std::string(), const std::string& body = std::string())
 {
     std::string request = method + " " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n";
     if (!tokenHeader.empty())
         request += "X-Companion-Token: " + tokenHeader + "\r\n";
+    if (!body.empty()) {
+        request += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n";
+    }
     request += "\r\n";
+    request += body;
     std::string response;
     if (!net::LoopbackExchange(port, request, &response))
         return std::string();
@@ -197,6 +208,7 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     e.maxHp = 12;
     s.enemies.push_back(e);
     Door d;
+    d.id = 777;
     d.name = "DOOR01";
     d.open = true;
     d.locked = false;
@@ -230,11 +242,126 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     // The second member does not resolve to a sprite: empty name and zeros.
     CHECK(json.find("{\"id\": 999, \"present\": false, \"name\": \"\", \"x\": 0") != std::string::npos);
     CHECK(json.find("\"enemies\": [{\"id\": 54321, \"name\": \"Goblin\\u00e9\"") != std::string::npos);
-    CHECK(json.find("\"doors\": [{\"name\": \"DOOR01\", \"open\": true, \"locked\": false}]") != std::string::npos);
+    CHECK(json.find("\"doors\": [{\"id\": 777, \"name\": \"DOOR01\", \"open\": true, \"locked\": false}]") != std::string::npos);
+    CHECK(json.find("\"containers\": []") != std::string::npos);
+    CHECK(json.find("\"targeting\": null") != std::string::npos);
+    CHECK(json.find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}") != std::string::npos);
 
     // The replay flag rides along in the JSON.
     s.replay = true;
     CHECK(ToJson(s).find("\"replay\": true") != std::string::npos);
+}
+
+TEST_CASE("companion: the snapshot JSON carries targeting and explored containers", "[companion]")
+{
+    Snapshot s;
+    s.ready = true;
+    s.hasGame = true;
+    s.screen = "world";
+    s.worldActive = true;
+    s.targeting.armed = true;
+    s.targeting.member = 2;
+    s.targeting.name = "Magic \"Missile\"";
+    s.targeting.icon = "SPWI110C";
+    s.targeting.targetType = 4;
+    s.targeting.state = 1;
+    Container c;
+    c.id = 4321;
+    c.name = "CONT01";
+    c.kind = "pile";
+    s.containers.push_back(c);
+    Container box;
+    box.id = 4322;
+    box.name = "BOX01";
+    box.kind = "container";
+    s.containers.push_back(box);
+    const std::string json = ToJson(s);
+    CHECK(json.find("\"targeting\": {\"armed\": true, \"member\": 2, \"name\": \"Magic \\\"Missile\\\"\", \"icon\": \"SPWI110C\", \"target_type\": 4, \"state\": 1}") != std::string::npos);
+    CHECK(json.find("\"containers\": [{\"id\": 4321, \"name\": \"CONT01\", \"kind\": \"pile\"}, {\"id\": 4322, \"name\": \"BOX01\", \"kind\": \"container\"}]") != std::string::npos);
+    s.targeting = Targeting();
+    CHECK(ToJson(s).find("\"targeting\": null") != std::string::npos);
+}
+
+TEST_CASE("companion: Companion Bind parses loopback and lan", "[companion]")
+{
+    BindAddress bind = BindAddress::Lan;
+    CHECK(ParseBind("loopback", &bind));
+    CHECK(bind == BindAddress::Loopback);
+    CHECK(ParseBind(" LAN ", &bind));
+    CHECK(bind == BindAddress::Lan);
+    CHECK(ParseBind("", &bind));
+    CHECK(bind == BindAddress::Loopback);
+    CHECK(ParseBind(nullptr, &bind));
+    CHECK(bind == BindAddress::Loopback);
+    CHECK_FALSE(ParseBind("anywhere", &bind));
+    CHECK(bind == BindAddress::Loopback);
+}
+
+TEST_CASE("companion: the targeting state machine arms, aims and exits on every condition", "[companion]")
+{
+    using namespace companion_targeting;
+    Machine machine;
+    CHECK(machine.phase() == Phase::Idle);
+    CHECK_FALSE(machine.armed());
+    CHECK(machine.Apply(Event::Aim) == Phase::Idle);
+    CHECK(machine.Apply(Event::Arm) == Phase::Armed);
+    CHECK(machine.armed());
+    CHECK(machine.Apply(Event::Aim) == Phase::Aiming);
+    CHECK(machine.aiming());
+    CHECK(machine.Apply(Event::Cast) == Phase::Idle);
+    CHECK_FALSE(machine.armed());
+
+    // Cancel, screen change and caster death each end an armed request.
+    CHECK(machine.Apply(Event::Arm) == Phase::Armed);
+    CHECK(machine.Apply(Event::Cancel) == Phase::Idle);
+    CHECK(machine.Apply(Event::Arm) == Phase::Armed);
+    CHECK(machine.Apply(Event::Aim) == Phase::Aiming);
+    CHECK(machine.Apply(Event::ScreenChanged) == Phase::Idle);
+    CHECK(machine.Apply(Event::Arm) == Phase::Armed);
+    CHECK(machine.Apply(Event::CasterDied) == Phase::Idle);
+    // A new target_arm replaces an aiming request.
+    CHECK(machine.Apply(Event::Arm) == Phase::Armed);
+    CHECK(machine.Apply(Event::Aim) == Phase::Aiming);
+    CHECK(machine.Apply(Event::NewArm) == Phase::Armed);
+    CHECK(machine.armed());
+    machine.Reset();
+    CHECK(machine.phase() == Phase::Idle);
+
+    // Refusals and their HTTP status: non-world and busy are 409, the
+    // engine-level refusals are 200 with ok:false.
+    ArmCheck ok;
+    ok.worldActive = true;
+    ok.casterPresent = true;
+    ok.casterAlive = true;
+    ok.abilityKnown = true;
+    ok.abilityTargeted = true;
+    int status = 0;
+    CHECK(CheckArm(ok, &status).empty());
+    CHECK(status == 200);
+    ArmCheck bad = ok;
+    bad.worldActive = false;
+    CHECK(CheckArm(bad, &status) == "not_world");
+    CHECK(status == 409);
+    bad = ok;
+    bad.engineState = 2;
+    CHECK(CheckArm(bad, &status) == "not_ready");
+    CHECK(status == 409);
+    bad = ok;
+    bad.casterPresent = false;
+    CHECK(CheckArm(bad, &status) == "no_member");
+    CHECK(status == 200);
+    bad = ok;
+    bad.casterAlive = false;
+    CHECK(CheckArm(bad, &status) == "member_dead");
+    CHECK(status == 200);
+    bad = ok;
+    bad.abilityKnown = false;
+    CHECK(CheckArm(bad, &status) == "unknown_ability");
+    CHECK(status == 200);
+    bad = ok;
+    bad.abilityTargeted = false;
+    CHECK(CheckArm(bad, &status) == "not_targeted");
+    CHECK(status == 200);
 }
 
 namespace {
@@ -381,6 +508,123 @@ TEST_CASE("companion: HTTP requests parse, tokens compare and routes answer", "[
     CHECK(response.find(body) == std::string::npos);
 }
 
+TEST_CASE("companion: command JSON parses, replies encode and the sequence cache dedupes", "[companion]")
+{
+    Command command;
+    std::string error;
+    REQUIRE(ParseCommand("{\"seq\":42,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2,\"resref\":\"SPWI110\",\"slot\":24}}", &command, &error));
+    CHECK(command.seq == 42);
+    CHECK(command.cmd == "target_arm");
+    CHECK(command.member == 0);
+    CHECK(command.kind == "spell");
+    CHECK(command.list == 5);
+    CHECK(command.level == 2);
+    CHECK(command.resref == "SPWI110");
+    CHECK(command.slot == 24);
+
+    REQUIRE(ParseCommand("{\"seq\": 7, \"cmd\": \"target_arm\", \"args\": {\"member\": 1, \"kind\": \"item\", \"slot\": 24, \"resref\": \"AX1H01\"}}", &command, &error));
+    CHECK(command.kind == "item");
+    CHECK(command.member == 1);
+    CHECK(command.slot == 24);
+    CHECK(command.resref == "AX1H01");
+    CHECK(command.list == -1);
+    CHECK(command.level == -1);
+
+    REQUIRE(ParseCommand("{\"seq\":8,\"cmd\":\"target_cancel\",\"args\":{}}", &command, &error));
+    CHECK(command.cmd == "target_cancel");
+    REQUIRE(ParseCommand("{\"seq\":9,\"cmd\":\"target_cancel\"}", &command, &error));
+
+    // Malformed or incomplete bodies are rejected.
+    CHECK_FALSE(ParseCommand("", &command, &error));
+    CHECK_FALSE(ParseCommand("{", &command, &error));
+    CHECK_FALSE(ParseCommand("[]", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"cmd\":\"target_cancel\"}", &command, &error)); // no seq
+    CHECK_FALSE(ParseCommand("{\"seq\":\"1\",\"cmd\":\"target_cancel\"}", &command, &error)); // seq not a number
+    CHECK_FALSE(ParseCommand("{\"seq\":1.5,\"cmd\":\"target_cancel\"}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1,\"cmd\":\"equip\",\"args\":{}}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1,\"cmd\":\"target_arm\"}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"potion\",\"slot\":1}}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2}}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"item\"}}", &command, &error));
+    CHECK_FALSE(ParseCommand("{\"seq\":1,\"cmd\":\"target_arm\",\"args\":{\"member\":\"x\",\"kind\":\"item\",\"slot\":1}}", &command, &error));
+    // Escapes in a string arg still parse.
+    REQUIRE(ParseCommand("{\"seq\":2,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"resref\":\"SPWI\\u0031\\u0031\\u0030\"}}", &command, &error));
+    CHECK(command.resref == "SPWI110");
+
+    CHECK(CommandReplyJson(true, 42) == "{\"ok\":true,\"seq\":42}");
+    CHECK(CommandReplyJson(false, 43, "not_world", "no \"world\"") == "{\"ok\":false,\"seq\":43,\"code\":\"not_world\",\"message\":\"no \\\"world\\\"\"}");
+
+    SequenceCache cache;
+    int status = 0;
+    std::string reply;
+    CHECK_FALSE(cache.Lookup(42, &status, &reply));
+    cache.Record(42, 200, "{\"ok\":true,\"seq\":42}");
+    CHECK(cache.Lookup(42, &status, &reply));
+    CHECK(status == 200);
+    CHECK(reply == "{\"ok\":true,\"seq\":42}");
+    CHECK_FALSE(cache.Lookup(41, &status, &reply));
+    cache.Record(43, 409, "{\"ok\":false,\"seq\":43}");
+    CHECK_FALSE(cache.Lookup(42, &status, &reply));
+    CHECK(cache.Lookup(43, &status, &reply));
+    CHECK(status == 409);
+    cache.Clear();
+    CHECK_FALSE(cache.Lookup(43, &status, &reply));
+
+    // Content-Length is parsed from the request head; the token header still wins.
+    HttpRequest request;
+    REQUIRE(ParseHttpRequest("POST /api/command HTTP/1.1\r\nX-Companion-Token: secret\r\nContent-Length: 35\r\n\r\n", &request));
+    CHECK(request.method == "POST");
+    CHECK(request.path == "/api/command");
+    CHECK(request.token == "secret");
+    CHECK(request.contentLength == 35);
+    CHECK_FALSE(ParseHttpRequest("POST /api/command HTTP/1.1\r\nContent-Length: 999999\r\n\r\n", &request));
+
+    // The command endpoint envelope: 405, 401, 503, 400 and the submit path.
+    const std::string body = "{\"seq\":42,\"cmd\":\"target_cancel\",\"args\":{}}";
+    CommandSubmit submit = [&](const HttpRequest&, const Command& command) {
+        CommandReply r;
+        r.status = 200;
+        r.body = CommandReplyJson(true, command.seq);
+        return r;
+    };
+    HttpRequest post;
+    post.method = "GET";
+    post.path = "/api/command";
+    post.token = "secret";
+    std::string response = HandleCommandHttpRequest(post, "secret", false, submit);
+    CHECK(StartsWith(response, "HTTP/1.1 405 Method Not Allowed\r\n"));
+    CHECK(response.find("Allow: POST") != std::string::npos);
+
+    post.method = "POST";
+    post.token = "wrong";
+    post.body = body;
+    response = HandleCommandHttpRequest(post, "secret", false, submit);
+    CHECK(StartsWith(response, "HTTP/1.1 401 Unauthorized\r\n"));
+
+    post.token = "secret";
+    response = HandleCommandHttpRequest(post, "secret", true, submit);
+    CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+
+    post.body = "{bad";
+    response = HandleCommandHttpRequest(post, "secret", false, submit);
+    CHECK(StartsWith(response, "HTTP/1.1 400 Bad Request\r\n"));
+    CHECK(response.find("\"code\":\"bad_command\"") != std::string::npos);
+
+    post.body = body;
+    response = HandleCommandHttpRequest(post, "secret", false, submit);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("{\"ok\":true,\"seq\":42}") != std::string::npos);
+
+    CommandReply refused;
+    refused.status = 409;
+    refused.body = CommandReplyJson(false, 42, "not_world", "world not active");
+    const CommandSubmit refuse = [&](const HttpRequest&, const Command&) { return refused; };
+    response = HandleCommandHttpRequest(post, "secret", false, refuse);
+    CHECK(StartsWith(response, "HTTP/1.1 409 Conflict\r\n"));
+    CHECK(response.find("\"code\":\"not_world\"") != std::string::npos);
+}
+
 TEST_CASE("companion: the server serves the app and snapshot with the token", "[companion]")
 {
     CompanionGuard guard;
@@ -415,6 +659,99 @@ TEST_CASE("companion: the server serves the app and snapshot with the token", "[
 
     SetEnabled(false);
     CHECK_FALSE(Listening());
+}
+
+TEST_CASE("companion: POST /api/command answers through the main thread pump", "[companion]")
+{
+    CompanionGuard guard;
+    companion_targeting::ResetForTest();
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+    REQUIRE(token.size() == 32);
+    Pump();
+
+    auto post = [&](const std::string& target, const std::string& tokenHeader, const std::string& body) {
+        std::string response;
+        std::atomic<bool> done { false };
+        std::thread client([&] {
+            response = HttpExchange(port, "POST", target, tokenHeader, body);
+            done.store(true);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+            Pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        client.join();
+        REQUIRE(done.load());
+        return response;
+    };
+
+    // Non-POST and bad tokens are refused before the queue.
+    std::string response = HttpGet(port, "/api/command?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 405 Method Not Allowed\r\n"));
+    CHECK(response.find("Allow: POST") != std::string::npos);
+    response = post("/api/command", "wrong", "{\"seq\":1,\"cmd\":\"target_cancel\"}");
+    CHECK(StartsWith(response, "HTTP/1.1 401 Unauthorized\r\n"));
+
+    // Bad JSON is 400, no pump needed.
+    std::string badBody;
+    std::atomic<bool> badDone { false };
+    std::thread badClient([&] {
+        badBody = HttpExchange(port, "POST", "/api/command", token, "{nope");
+        badDone.store(true);
+    });
+    badClient.join();
+    CHECK(StartsWith(badBody, "HTTP/1.1 400 Bad Request\r\n"));
+
+    // target_cancel works with the token in the header, through the engine
+    // command handler (idle cancel is ok).
+    response = post("/api/command", token, "{\"seq\":42,\"cmd\":\"target_cancel\",\"args\":{}}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("{\"ok\":true,\"seq\":42}") != std::string::npos);
+
+    // A duplicate seq returns the cached reply; the token also works in ?t=.
+    response = post("/api/command?t=" + token, "", "{\"seq\":42,\"cmd\":\"target_cancel\",\"args\":{}}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("{\"ok\":true,\"seq\":42}") != std::string::npos);
+
+    // Without a world screen target_arm is refused with 409 not_world (or
+    // 503 when no engine is started, depending on test order).
+    response = post("/api/command", token, "{\"seq\":43,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2,\"resref\":\"SPWI110\"}}");
+    CHECK((StartsWith(response, "HTTP/1.1 409 Conflict\r\n") || StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n")));
+    CHECK(response.find("\"ok\":false") != std::string::npos);
+
+    // In replay the command endpoint answers 503 and never drains the queue.
+    platform::replay::SetActiveForTest(1);
+    Pump();
+    response = post("/api/command", token, "{\"seq\":44,\"cmd\":\"target_cancel\",\"args\":{}}");
+    CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+    platform::replay::SetActiveForTest(0);
+    Pump();
+    SetEnabled(false);
+    companion_targeting::ResetForTest();
+}
+
+TEST_CASE("companion: Companion Bind=lan listens on all interfaces with the same token", "[companion]")
+{
+    CompanionGuard guard;
+    SetPort(0);
+    SetBind(BindAddress::Lan);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+    Pump();
+    std::string response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    response = HttpGet(port, "/api/snapshot");
+    CHECK(StartsWith(response, "HTTP/1.1 401 Unauthorized\r\n"));
+    SetEnabled(false);
+    SetBind(BindAddress::Loopback);
+    CHECK(GetBind() == BindAddress::Loopback);
 }
 
 TEST_CASE("companion: /api/asset serves cached PNGs with the token", "[companion]")
@@ -515,6 +852,16 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     }
     CHECK(snapshot.exploredCount > 0);
     CHECK(snapshot.enemies.size() <= 64);
+    for (const Door& door : snapshot.doors) {
+        CHECK(door.id >= 0);
+        CHECK_FALSE(door.name.empty());
+    }
+    for (const Container& container : snapshot.containers) {
+        CHECK(container.id >= 0);
+        CHECK((container.kind == "container" || container.kind == "pile"));
+    }
+    CHECK(ToJson(snapshot).find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}") != std::string::npos);
+    CHECK(ToJson(snapshot).find("\"targeting\": null") != std::string::npos);
 
     // Journal entries resolve through the TLK, including entries added now.
     REQUIRE(game->GetJournal() != NULL);
@@ -665,4 +1012,206 @@ TEST_CASE("companion: the read side reports spellbook spells and icon cells", "[
     CHECK(height > 0);
     CHECK(decoded.size() == static_cast<size_t>(width) * static_cast<size_t>(height));
     CHECK(ToJson(snapshot).find("\"spells\": [{") != std::string::npos);
+}
+
+TEST_CASE("companion: target_arm arms the TV cursor and synthetic A casts on a ground point", "[companion][data]")
+{
+    if (engine_world::DataDir() == nullptr) {
+        SKIP("[iwd2r-skip] IWD2_DATA unset");
+    }
+    std::string error;
+    REQUIRE(engine_world::StartEngine(error));
+    INFO(error);
+    engine_world::FramePump pump;
+    std::vector<BYTE> cre = NamedCharacter("llchar4");
+    if (cre.empty()) {
+        SKIP("[iwd2r-skip] no llchar4.chr in the Characters folder");
+    }
+    CGameSprite* sprite = engine_world::NewGameInStartArea(cre);
+    REQUIRE(sprite != NULL);
+    CInfGame* game = g_pBaldurChitin->GetObjectGame();
+    REQUIRE(game != NULL);
+    CGameArea* area = game->GetVisibleArea();
+    REQUIRE(area != NULL);
+    CInfinity* infinity = area->GetInfinity();
+    REQUIRE(infinity != NULL);
+    CScreenWorld* world = g_pBaldurChitin->m_pEngineWorld;
+    REQUIRE(world != NULL);
+    CBaldurEngine* previous = g_pBaldurChitin->GetActiveEngine();
+    g_pBaldurChitin->pActiveEngine = world;
+    if (game->GetGroup()->GetCount() == 0)
+        game->SelectCharacter(sprite->GetId(), FALSE);
+    REQUIRE(game->GetGroup()->GetCount() > 0);
+    const DWORD savedMode = game->GetGameSave()->m_mode;
+    game->GetGameSave()->m_mode = 0x1;
+    world->m_bCtrlKeyDown = FALSE;
+    world->m_bShiftKeyDown = FALSE;
+
+    REQUIRE(sprite->AddKnownSpell(CAIOBJECTTYPE_C_CLERIC, 0, CResRef("SPWI110"), 1, 1, 0));
+    REQUIRE(sprite->AddKnownSpell(CAIOBJECTTYPE_C_CLERIC, 0, CResRef("SPPR101"), 1, 1, 0));
+    REQUIRE(sprite->AddKnownSpell(CAIOBJECTTYPE_C_CLERIC, 0, CResRef("SPPR106"), 1, 1, 0));
+
+    companion_targeting::ResetForTest();
+    game->SetState(0);
+
+    // Idle snapshot: null targeting, capabilities advertised.
+    Snapshot idle;
+    REQUIRE(ReadSnapshotTest(&idle));
+    CHECK(idle.worldActive);
+    CHECK_FALSE(idle.targeting.armed);
+    CHECK(ToJson(idle).find("\"targeting\": null") != std::string::npos);
+    CHECK(ToJson(idle).find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}") != std::string::npos);
+
+    Command arm;
+    arm.seq = 1;
+    arm.cmd = "target_arm";
+    arm.member = 0;
+    arm.kind = "spell";
+    arm.list = 1; // cleric list (llchar4 is a cleric)
+    arm.level = 0;
+    arm.resref = "SPWI110";
+    std::string code;
+    std::string message;
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 200);
+    CHECK(code.empty());
+    // SPWI110 targets an object (action type 3): state 2, cast cursor 20.
+    CHECK(game->m_nState == 2);
+    CHECK(game->GetIconIndex() == 20);
+    Snapshot armed;
+    REQUIRE(ReadSnapshotTest(&armed));
+    REQUIRE(armed.targeting.armed);
+    CHECK(armed.targeting.member == 0);
+    CHECK(armed.targeting.targetType == 3);
+    CHECK(armed.targeting.state == 2);
+    CHECK(armed.targeting.icon == "SPWI110C");
+    CHECK_FALSE(armed.targeting.name.empty());
+    const std::string armedJson = ToJson(armed);
+    CHECK(armedJson.find("\"targeting\": {\"armed\": true, \"member\": 0,") != std::string::npos);
+    CHECK(armedJson.find("\"icon\": \"SPWI110C\"") != std::string::npos);
+    CHECK(armedJson.find("\"target_type\": 3, \"state\": 2}") != std::string::npos);
+
+    // A new target_arm replaces the armed request.
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 200);
+    CHECK(code.empty());
+    CHECK(game->m_nState == 2);
+
+    // Rejections: external targeting state, non-world screen and a passive
+    // ability (which must not be cast by the readiness path).
+    CHECK(companion_targeting::CancelFromCommand(Command(), &code, &message) == 200);
+    CHECK(game->m_nState == 0);
+    CHECK(companion_targeting::CancelFromCommand(Command(), &code, &message) == 200);
+    game->m_nState = 1;
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 409);
+    CHECK(code == "not_ready");
+    game->m_nState = 0;
+
+    g_pBaldurChitin->pActiveEngine = g_pBaldurChitin->m_pEngineOptions;
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 409);
+    CHECK(code == "not_world");
+    g_pBaldurChitin->pActiveEngine = world;
+
+    Command passive = arm;
+    passive.resref = "SPPR106";
+    CHECK(companion_targeting::ArmFromCommand(passive, &code, &message) == 200);
+    CHECK(code == "not_targeted");
+    CHECK(game->m_nState == 0);
+    CHECK(sprite->m_queuedActions.IsEmpty());
+
+    // A dead caster is refused.
+    const SHORT savedHp = sprite->m_baseStats.m_hitPoints;
+    sprite->m_baseStats.m_hitPoints = 0;
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 200);
+    CHECK(code == "member_dead");
+    sprite->m_baseStats.m_hitPoints = savedHp;
+
+    // Ground-point spell (SPPR101, action type 4): state 1, cast cursor 20.
+    Command ground = arm;
+    ground.resref = "SPPR101";
+    CHECK(companion_targeting::ArmFromCommand(ground, &code, &message) == 200);
+    CHECK(code.empty());
+    REQUIRE(game->m_nState == 1);
+    CHECK(game->GetIconIndex() == 20);
+    Snapshot aiming;
+    REQUIRE(ReadSnapshotTest(&aiming));
+    REQUIRE(aiming.targeting.armed);
+    CHECK(aiming.targeting.state == 1);
+    CHECK(aiming.targeting.targetType == 4);
+
+    // Synthetic A: the world screen's left click at a ground point runs
+    // OnActionButtonClickGround -> UseMagicOnGround and returns state to 0.
+    const LONG tile = area->m_visibility.PointToTile(sprite->m_pos);
+    area->m_visibility.SetTileExplored(tile);
+    const CPoint screenPt = infinity->GetScreenCoordinates(sprite->m_pos);
+    world->OnLButtonDown(screenPt);
+    world->OnLButtonUp(screenPt);
+    CHECK(game->m_nState == 0);
+    REQUIRE_FALSE(sprite->m_queuedActions.IsEmpty());
+    CAIAction* cast = sprite->m_queuedActions.GetHead();
+    REQUIRE(cast != NULL);
+    CHECK(cast->m_actionID == CAIAction::SPELLPOINT);
+    CHECK(cast->m_string1 == CString("SPPR101"));
+    const CPoint castDest = cast->m_dest;
+    const CPoint worldPt = castDest;
+
+    companion_targeting::Tick(false);
+    Snapshot afterCast;
+    REQUIRE(ReadSnapshotTest(&afterCast));
+    CHECK_FALSE(afterCast.targeting.armed);
+
+    // The same click through the engine's own UseMagicOnGround path gives
+    // the same prepared action (compare with the click above).
+    CHECK(companion_targeting::ArmFromCommand(ground, &code, &message) == 200);
+    REQUIRE(game->m_nState == 1);
+    game->UseMagicOnGround(worldPt);
+    CHECK(game->m_nState == 1); // UseMagicOnGround itself does not reset
+    REQUIRE_FALSE(sprite->m_queuedActions.IsEmpty());
+    CAIAction* direct = sprite->m_queuedActions.GetHead();
+    REQUIRE(direct != NULL);
+    CHECK(direct->m_actionID == CAIAction::SPELLPOINT);
+    CHECK(direct->m_string1 == CString("SPPR101"));
+    CHECK(direct->m_dest.x == castDest.x);
+    CHECK(direct->m_dest.y == castDest.y);
+
+    // B/right click cancels an armed ground spell through the engine, and
+    // the next tick drops the armed record.
+    companion_targeting::CancelFromCommand(Command(), &code, &message);
+    CHECK(companion_targeting::ArmFromCommand(ground, &code, &message) == 200);
+    REQUIRE(game->m_nState == 1);
+    world->OnRButtonDown(screenPt);
+    world->OnRButtonUp(screenPt);
+    CHECK(game->m_nState == 0);
+    companion_targeting::Tick(false);
+    Snapshot afterCancel;
+    REQUIRE(ReadSnapshotTest(&afterCancel));
+    CHECK_FALSE(afterCancel.targeting.armed);
+
+    // Screen change exits an armed request.
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 200);
+    REQUIRE(game->m_nState == 2);
+    g_pBaldurChitin->pActiveEngine = g_pBaldurChitin->m_pEngineOptions;
+    companion_targeting::Tick(false);
+    CHECK(game->m_nState == 0);
+    Snapshot afterScreen;
+    REQUIRE(ReadSnapshotTest(&afterScreen));
+    CHECK_FALSE(afterScreen.targeting.armed);
+    g_pBaldurChitin->pActiveEngine = world;
+
+    // Caster death exits an armed request.
+    CHECK(companion_targeting::ArmFromCommand(arm, &code, &message) == 200);
+    REQUIRE(game->m_nState == 2);
+    sprite->m_baseStats.m_hitPoints = 0;
+    companion_targeting::Tick(false);
+    CHECK(game->m_nState == 0);
+    sprite->m_baseStats.m_hitPoints = savedHp;
+
+    // Replay clears the record and refuses to arm.
+    companion_targeting::Tick(true);
+    Snapshot afterReplay;
+    REQUIRE(ReadSnapshotTest(&afterReplay));
+    CHECK_FALSE(afterReplay.targeting.armed);
+
+    companion_targeting::ResetForTest();
+    game->SetState(0);
+    game->GetGameSave()->m_mode = savedMode;
+    g_pBaldurChitin->pActiveEngine = previous;
 }

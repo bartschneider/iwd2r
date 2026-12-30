@@ -1,5 +1,6 @@
 #include "platform/companion_net.h"
 
+#include <cstddef>
 #include <cstring>
 
 #ifdef _WIN32
@@ -96,42 +97,111 @@ void Listener::Close()
     }
 }
 
+namespace {
+
+    bool Listen(int port, bool loopback, Listener* listener, int* boundPort)
+    {
+        if (!listener || port < 0 || port > 65535)
+            return false;
+        listener->socket = kInvalid;
+        if (!EnsureWinsock())
+            return false;
+        const Native s = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (s == kNone)
+            return false;
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));
+        sockaddr_in address;
+        std::memset(&address, 0, sizeof(address));
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<unsigned short>(port));
+        address.sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
+        if (bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            CloseNative(s);
+            return false;
+        }
+        if (listen(s, 32) != 0) {
+            CloseNative(s);
+            return false;
+        }
+        sockaddr_in bound;
+        std::memset(&bound, 0, sizeof(bound));
+#ifdef _WIN32
+        int boundLength = sizeof(bound);
+#else
+        socklen_t boundLength = sizeof(bound);
+#endif
+        if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &boundLength) == 0 && boundPort)
+            *boundPort = ntohs(bound.sin_port);
+        IgnoreSigPipe(s);
+        listener->socket = HandleOf(s);
+        return true;
+    }
+
+} // namespace
+
 bool ListenLoopback(int port, Listener* listener, int* boundPort)
 {
-    if (!listener || port < 0 || port > 65535)
-        return false;
-    listener->socket = kInvalid;
+    return Listen(port, true, listener, boundPort);
+}
+
+bool ListenAny(int port, Listener* listener, int* boundPort)
+{
+    return Listen(port, false, listener, boundPort);
+}
+
+std::string LocalIpv4()
+{
     if (!EnsureWinsock())
-        return false;
-    const Native s = ::socket(AF_INET, SOCK_STREAM, 0);
+        return std::string();
+    const Native s = ::socket(AF_INET, SOCK_DGRAM, 0);
     if (s == kNone)
-        return false;
-    int one = 1;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));
-    sockaddr_in address;
-    std::memset(&address, 0, sizeof(address));
-    address.sin_family = AF_INET;
-    address.sin_port = htons(static_cast<unsigned short>(port));
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        return std::string();
+    sockaddr_in target;
+    std::memset(&target, 0, sizeof(target));
+    target.sin_family = AF_INET;
+    target.sin_port = htons(9);
+    // TEST-NET-1 (192.0.2.0/24): connect() picks the outgoing interface and
+    // address without sending a packet.
+    target.sin_addr.s_addr = htonl(0xC0000201u);
+    if (connect(s, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != 0) {
         CloseNative(s);
-        return false;
+        return std::string();
     }
-    if (listen(s, 32) != 0) {
-        CloseNative(s);
-        return false;
-    }
-    sockaddr_in bound;
-    std::memset(&bound, 0, sizeof(bound));
+    sockaddr_in local;
+    std::memset(&local, 0, sizeof(local));
 #ifdef _WIN32
-    int boundLength = sizeof(bound);
+    int length = sizeof(local);
 #else
-    socklen_t boundLength = sizeof(bound);
+    socklen_t length = sizeof(local);
 #endif
-    if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &boundLength) == 0 && boundPort)
-        *boundPort = ntohs(bound.sin_port);
-    IgnoreSigPipe(s);
-    listener->socket = HandleOf(s);
+    std::string result;
+    if (getsockname(s, reinterpret_cast<sockaddr*>(&local), &length) == 0) {
+        char text[32] = {};
+        if (inet_ntop(AF_INET, &local.sin_addr, text, sizeof(text)) && text[0] != '\0')
+            result = text;
+    }
+    CloseNative(s);
+    return result;
+}
+
+bool ReadMore(Handle client, size_t count, std::string* out)
+{
+    if (!out || client == kInvalid)
+        return false;
+    const Native s = NativeOf(client);
+    char buffer[4096];
+    size_t got = 0;
+    while (got < count) {
+        if (!WaitReadable(s, 2000))
+            return false;
+        const size_t want = count - got < sizeof(buffer) ? count - got : sizeof(buffer);
+        const int n = static_cast<int>(recv(s, buffer, static_cast<int>(want), 0));
+        if (n <= 0)
+            return false;
+        out->append(buffer, static_cast<size_t>(n));
+        got += static_cast<size_t>(n);
+    }
     return true;
 }
 
@@ -281,6 +351,11 @@ namespace {
 bool UdpBindLoopback(int port, UdpSocket* socket, int* boundPort)
 {
     return BindUdp(port, true, socket, boundPort);
+}
+
+bool UdpBindAny(int port, UdpSocket* socket, int* boundPort)
+{
+    return BindUdp(port, false, socket, boundPort);
 }
 
 bool UdpOpen(UdpSocket* socket)

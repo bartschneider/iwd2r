@@ -481,6 +481,8 @@ set(IWD2R_ENGINE_SOURCES
     "src/ControllerSources.cpp"
     "src/CompanionSources.cpp"
     "src/CompanionAssets.cpp"
+    "src/CompanionTargeting.cpp"
+    "src/CompanionTargeting.h"
     "src/HangReport.cpp"
     "src/TString.cpp"
     "src/TString.h"

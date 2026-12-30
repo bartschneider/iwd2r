@@ -226,6 +226,14 @@ int iwd2r_main(int argc, char** argv)
         std::cerr << "iwd2r: Companion Port=" << companionPortText << " is not a port 1..65535; using " << platform::companion::kDefaultPort << std::endl;
         companionPort = platform::companion::kDefaultPort;
     }
+    char companionBindText[32];
+    GetPrivateProfileStringA("Program Options", "Companion Bind", "loopback", companionBindText, sizeof(companionBindText), ".\\Icewind2.ini");
+    platform::companion::BindAddress companionBind = platform::companion::BindAddress::Loopback;
+    if (!platform::companion::ParseBind(companionBindText, &companionBind)) {
+        std::cerr << "iwd2r: Companion Bind=" << companionBindText << " is not loopback or lan; using loopback" << std::endl;
+        companionBind = platform::companion::BindAddress::Loopback;
+    }
+    platform::companion::SetBind(companionBind);
     if (companion) {
         platform::companion::SetPort(companionPort);
         platform::companion::SetEnabled(true);

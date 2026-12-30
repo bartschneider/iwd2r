@@ -434,17 +434,18 @@ void SetEnabled(bool enabled)
         return;
     if (platform::replay::Active())
         return;
+    const bool lan = platform::companion::GetBind() == platform::companion::BindAddress::Lan;
     int bound = 0;
-    if (!net::UdpBindLoopback(r.port, &r.socket, &bound)) {
+    if (!(lan ? net::UdpBindAny(r.port, &r.socket, &bound) : net::UdpBindLoopback(r.port, &r.socket, &bound))) {
         r.enabled = false;
-        std::fprintf(stderr, "iwd2r: companion: could not bind udp pad on 127.0.0.1:%d\n", r.port);
+        std::fprintf(stderr, "iwd2r: companion: could not bind udp pad on %s:%d\n", lan ? "0.0.0.0" : "127.0.0.1", r.port);
         return;
     }
     r.boundPort = bound;
     r.port = bound;
     ResetState(r);
     r.enabled = true;
-    std::fprintf(stderr, "iwd2r: companion: udp pad on 127.0.0.1:%d\n", r.boundPort);
+    std::fprintf(stderr, "iwd2r: companion: udp pad on %s:%d\n", lan ? "0.0.0.0" : "127.0.0.1", r.boundPort);
 }
 
 bool Enabled() { return R().enabled; }

@@ -33,6 +33,20 @@ namespace platform::companion {
 
 constexpr int kDefaultPort = 48620;
 
+// Where the HTTP server (and the companion UDP pad) bind. Loopback is the
+// default (127.0.0.1 only) and keeps the server off the LAN; Lan binds all
+// interfaces (0.0.0.0) and still requires the per-run token on every HTTP
+// request.
+enum class BindAddress {
+    Loopback,
+    Lan,
+};
+
+// [Program Options] Companion Bind: loopback or lan (case-insensitive,
+// trimmed). Empty or null means the default (loopback). False (and *bind =
+// Loopback) for anything else.
+bool ParseBind(const char* text, BindAddress* bind);
+
 // [Program Options] Companion: on, 1, true, yes; off, 0, false, no
 // (case-insensitive). False (and *enabled = false) for anything else.
 bool ParseEnabled(const char* text, bool* enabled);
@@ -113,9 +127,29 @@ struct Enemy {
 };
 
 struct Door {
-    std::string name;
+    int32_t id = 0;
+    std::string name; // script name
     bool open = false;
     bool locked = false;
+};
+
+// One explored container or ground pile on the visible area (the same list
+// the gamepad's drive mode walks, with the same explored-tile filter).
+struct Container {
+    int32_t id = 0;
+    std::string name; // script name
+    std::string kind; // "container" or "pile"
+};
+
+// The companion targeting handoff state (P4a, design 5.3): what is armed on
+// the TV, for the Web App's banner. idle is reported as JSON null.
+struct Targeting {
+    bool armed = false;
+    int member = 0;
+    std::string name;
+    std::string icon;
+    int targetType = 0; // 1, 3 or 4
+    int state = 0; // CInfGame::m_nState: 0 normal, 1 point, 2 object
 };
 
 // What the engine's read side (src/CompanionSources.cpp) fills. The platform
@@ -137,16 +171,19 @@ struct Snapshot {
     std::vector<Member> party;
     std::vector<Enemy> enemies;
     std::vector<Door> doors;
+    std::vector<Container> containers;
     std::vector<JournalEntry> journal;
     int32_t container = -1;
     int dialogActive = 0;
+    Targeting targeting;
 };
 
 // The snapshot as JSON, in platform/state_dump.cpp's style.
 std::string ToJson(const Snapshot& snapshot);
 
-// One parsed HTTP request. Only the request line and the two headers the
-// server cares about are kept.
+// One parsed HTTP request. Only the request line, the two headers the
+// server cares about and Content-Length are kept; body is filled from the
+// socket by the server (and directly by tests).
 struct HttpRequest {
     std::string method;
     std::string target;
@@ -154,6 +191,8 @@ struct HttpRequest {
     std::string query;
     std::string token; // ?t=... or X-Companion-Token
     bool keepAlive = false;
+    size_t contentLength = 0;
+    std::string body;
 };
 
 // Parses the request head (up to and including the blank line). False while
@@ -165,7 +204,9 @@ bool TokenMatches(const std::string& expected, const std::string& provided);
 
 // A full HTTP/1.1 response with Content-Length, Connection: close and
 // Cache-Control: no-store. A HEAD request gets the headers with no body.
-std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly);
+// allow is the Allow header a 405 carries.
+std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly,
+    const char* allow = "GET, HEAD");
 
 // A resource name from /api/asset?name=: 1..8 letters, digits or underscores,
 // upper-cased (the engine's RESREF_SIZE). False for anything else.
@@ -185,6 +226,71 @@ using AssetLookup = std::function<AssetResponse(const std::string& name)>;
 // assetLookup may be empty, which answers 404). Pure.
 std::string HandleHttpRequest(const HttpRequest& request, const std::string& expectedToken,
     const std::string& snapshotJson, bool replayActive, const AssetLookup& assetLookup = AssetLookup());
+
+// ---- Commands (P4a: the targeting handoff) --------------------------------
+
+// One parsed POST /api/command body. P4a accepts target_arm and
+// target_cancel; the other commands of the P4 design come later.
+struct Command {
+    int64_t seq = 0;
+    bool hasSeq = false;
+    std::string cmd;
+    // target_arm args.
+    int member = 0;
+    std::string kind; // "spell" or "item"
+    int list = -1;
+    int level = -1;
+    std::string resref;
+    int slot = -1;
+};
+
+// Parses a command JSON body. False (and *error set) for malformed JSON, a
+// missing/non-integer seq, an unknown cmd or missing/invalid args. Pure.
+bool ParseCommand(const std::string& body, Command* command, std::string* error);
+
+// {"ok":true,"seq":42} or
+// {"ok":false,"seq":42,"code":"...","message":"..."}. Pure.
+std::string CommandReplyJson(bool ok, int64_t seq, const std::string& code = std::string(),
+    const std::string& message = std::string());
+
+// The result of one submitted command: the HTTP status and the JSON body.
+struct CommandReply {
+    int status = 200;
+    std::string body;
+};
+// Runs one command on the main thread (registered from
+// src/CompanionTargeting.cpp). The server thread only enqueues; Pump calls
+// this on the main thread.
+using CommandSubmit = std::function<CommandReply(const HttpRequest& request, const Command& command)>;
+
+// The command endpoint envelope: POST only (405 otherwise), token checked
+// (401), replay 503, body parsed (400), then submit runs the command and its
+// reply is the response body. Pure apart from submit.
+std::string HandleCommandHttpRequest(const HttpRequest& request, const std::string& expectedToken,
+    bool replayActive, const CommandSubmit& submit);
+
+// Caches the reply of the last command seq, so a retry after a dropped
+// reply does not run the command twice. Pure.
+struct SequenceCache {
+    bool have = false;
+    int64_t lastSeq = 0;
+    int status = 200;
+    std::string reply;
+    bool Lookup(int64_t seq, int* statusOut, std::string* replyOut) const;
+    void Record(int64_t seq, int status, const std::string& reply);
+    void Clear();
+};
+
+// The engine's command handler (src/CompanionTargeting.cpp).
+using CommandHandler = CommandReply (*)(const Command& command);
+void SetCommandHandler(CommandHandler handler);
+
+// Called on the main thread once per Pump with whether the replay mode is
+// active: observes the engine's targeting state (clears the armed record on
+// a cast, cancel, screen change or caster death; always clears it while
+// replay is active).
+using StateTicker = void (*)(bool replay);
+void SetStateTicker(StateTicker ticker);
 
 // The embedded Web App: one HTML page, plain JS, no external dependency.
 const std::string& WebAppHtml();
@@ -216,20 +322,24 @@ bool DecodeAssetTest(const std::string& name, std::vector<unsigned char>* png);
 void SetCacheDir(const std::string& dir);
 std::string CacheDir();
 
-// The server. SetPort and SetEnabled are called once from src/main.cpp
-// before the engine starts; tests may flip them between cases. SetEnabled
-// generates a token (if none) and starts the listening thread on 127.0.0.1.
+// The server. SetPort, SetBind and SetEnabled are called once from
+// src/main.cpp before the engine starts; tests may flip them between cases.
+// SetEnabled generates a token (if none) and starts the listening thread on
+// 127.0.0.1 (Companion Bind=lan: all interfaces, same port).
 void SetPort(int port);
 int Port();
+void SetBind(BindAddress bind);
+BindAddress GetBind();
 void SetEnabled(bool enabled);
 bool Enabled();
 const std::string& Token();
-// True while the server socket is listening on 127.0.0.1.
+// True while the server socket is listening.
 bool Listening();
 
 // Called on the main thread from platform::window::PumpEvents, after the
-// replay and script checks. A no-op unless enabled, listening and not in the
-// replay mode; refreshes and publishes the snapshot at most every 250 ms.
+// replay and script checks. A no-op unless enabled and listening; ticks the
+// targeting state, runs at most one queued command, and (not in the replay
+// mode) refreshes and publishes the snapshot at most every 250 ms.
 void Pump();
 
 // Stops the server thread and closes the socket.

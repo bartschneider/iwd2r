@@ -5,6 +5,7 @@
 // headers here; companion.cpp keeps the thread and the HTTP logic.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -24,8 +25,20 @@ struct Listener {
 // *boundPort is the port actually bound.
 bool ListenLoopback(int port, Listener* listener, int* boundPort);
 
+// Binds and listens on all interfaces (0.0.0.0:port); *boundPort is the
+// port actually bound. Companion Bind=lan.
+bool ListenAny(int port, Listener* listener, int* boundPort);
+
 // Reads a request head (up to the blank line, bounded); true when complete.
 bool ReadRequestHead(Handle client, std::string* head);
+
+// Reads count more bytes from the client (the request body after the
+// head's blank line); false on timeout or early close.
+bool ReadMore(Handle client, size_t count, std::string* out);
+
+// The machine's LAN IPv4 address (a UDP socket connected to a TEST-NET
+// address, no packet sent), or "" when none is found.
+std::string LocalIpv4();
 
 // Sends all bytes or false.
 bool SendAll(Handle client, const std::string& data);
@@ -52,6 +65,9 @@ struct UdpPeer {
 // Binds a UDP socket on 127.0.0.1:port (0 asks the OS for a free port);
 // *boundPort is the port actually bound.
 bool UdpBindLoopback(int port, UdpSocket* socket, int* boundPort);
+
+// Binds a UDP socket on all interfaces (0.0.0.0:port); Companion Bind=lan.
+bool UdpBindAny(int port, UdpSocket* socket, int* boundPort);
 
 // An unbound UDP socket, for tests sending as the handheld.
 bool UdpOpen(UdpSocket* socket);

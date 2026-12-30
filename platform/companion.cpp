@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -30,6 +32,12 @@ namespace {
         std::vector<unsigned char> png;
     };
 
+    struct CommandJob {
+        Command command;
+        bool done = false;
+        CommandReply reply;
+    };
+
     struct Runtime {
         std::mutex mutex;
         // Guarded by mutex: what the server thread serves.
@@ -37,13 +45,21 @@ namespace {
         bool replay = true;
         bool listening = false;
         int port = kDefaultPort;
+        BindAddress bind = BindAddress::Loopback;
         std::string token;
         SnapshotReader reader = nullptr;
         AssetDecoder assetDecoder = nullptr;
+        CommandHandler commandHandler = nullptr;
+        StateTicker stateTicker = nullptr;
         // The asset requests the server thread is waiting on; the main thread
         // decodes them in Pump and notifies assetCv.
         std::map<std::string, std::shared_ptr<AssetJob>> pendingAssets;
         std::condition_variable assetCv;
+        // The commands the server thread is waiting on; the main thread runs
+        // at most one per Pump and notifies commandCv.
+        std::deque<std::shared_ptr<CommandJob>> pendingCommands;
+        std::condition_variable commandCv;
+        SequenceCache sequenceCache;
         std::string cacheDir;
         // Guarded by mutex for reads, written by the main thread.
         bool enabled = false;
@@ -147,6 +163,42 @@ namespace {
         return out + "]";
     }
 
+    std::string DoorsJson(const std::vector<Door>& doors)
+    {
+        std::string out = "[";
+        for (size_t i = 0; i < doors.size(); ++i) {
+            const Door& d = doors[i];
+            out += std::string(i ? ", " : "") + "{\"id\": " + Number(d.id)
+                + ", \"name\": " + JsonString(d.name)
+                + ", \"open\": " + (d.open ? "true" : "false")
+                + ", \"locked\": " + (d.locked ? "true" : "false") + "}";
+        }
+        return out + "]";
+    }
+
+    std::string ContainersJson(const std::vector<Container>& containers)
+    {
+        std::string out = "[";
+        for (size_t i = 0; i < containers.size(); ++i) {
+            const Container& c = containers[i];
+            out += std::string(i ? ", " : "") + "{\"id\": " + Number(c.id)
+                + ", \"name\": " + JsonString(c.name)
+                + ", \"kind\": " + JsonString(c.kind) + "}";
+        }
+        return out + "]";
+    }
+
+    std::string TargetingJson(const Targeting& targeting)
+    {
+        if (!targeting.armed)
+            return "null";
+        return "{\"armed\": true, \"member\": " + Number(targeting.member)
+            + ", \"name\": " + JsonString(targeting.name)
+            + ", \"icon\": " + JsonString(targeting.icon)
+            + ", \"target_type\": " + Number(targeting.targetType)
+            + ", \"state\": " + Number(targeting.state) + "}";
+    }
+
     // ---- Asset decode cache (platform thread side) -------------------------
 
     std::string DefaultCacheDir()
@@ -235,6 +287,18 @@ namespace {
         r.assetCv.notify_all();
     }
 
+    void CancelPendingCommandsLocked(Runtime& r, int status, const char* code, const char* message)
+    {
+        while (!r.pendingCommands.empty()) {
+            std::shared_ptr<CommandJob> job = r.pendingCommands.front();
+            r.pendingCommands.pop_front();
+            job->done = true;
+            job->reply.status = status;
+            job->reply.body = CommandReplyJson(false, job->command.seq, code ? code : "", message ? message : "");
+        }
+        r.commandCv.notify_all();
+    }
+
     void ProcessPendingAssets(Runtime& r)
     {
         AssetDecoder decoder = nullptr;
@@ -269,6 +333,41 @@ namespace {
             }
             r.assetCv.notify_all();
         }
+    }
+
+    // Runs at most one queued command on the main thread. The server thread
+    // is waiting on commandCv until this fills in the reply.
+    void ProcessPendingCommands(Runtime& r)
+    {
+        std::shared_ptr<CommandJob> job;
+        CommandHandler handler = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            handler = r.commandHandler;
+            if (!r.pendingCommands.empty()) {
+                job = r.pendingCommands.front();
+                r.pendingCommands.pop_front();
+            }
+        }
+        if (!job)
+            return;
+        if (!handler) {
+            CommandReply reply;
+            reply.status = 503;
+            reply.body = CommandReplyJson(false, job->command.seq, "not_ready", "command handler unavailable");
+            std::lock_guard<std::mutex> lock(r.mutex);
+            job->reply = reply;
+            job->done = true;
+            r.commandCv.notify_all();
+            return;
+        }
+        const CommandReply reply = handler(job->command);
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            job->reply = reply;
+            job->done = true;
+        }
+        r.commandCv.notify_all();
     }
 
     AssetResponse ResolveAsset(Runtime& r, const std::string& name)
@@ -362,6 +461,8 @@ namespace {
             return "Not Found";
         case 405:
             return "Method Not Allowed";
+        case 409:
+            return "Conflict";
         case 503:
             return "Service Unavailable";
         default:
@@ -396,7 +497,14 @@ namespace {
   table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
   th, td { text-align: left; padding: 0.2rem 0.4rem; border-bottom: 1px solid #33281c; }
   th { color: #8d7b60; font-weight: 500; }
-  #error { color: #e07a5f; padding: 0 1rem; min-height: 1.2rem; }
+  #error, #cmdmsg { color: #e07a5f; padding: 0 1rem; min-height: 1.2rem; }
+  [hidden] { display: none !important; }
+  .banner { display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 1rem; background: #3a2a14; border-bottom: 1px solid #8a6a2c; color: #ffe9b8; font-size: 0.9rem; }
+  .banner span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .banner button { background: #5a4220; color: #ffe9b8; border: 1px solid #b98b3a; border-radius: 4px; padding: 0.25rem 0.7rem; font: inherit; cursor: pointer; flex: none; }
+  .tap { cursor: pointer; }
+  .tap:hover { background: #2c2218; border-radius: 4px; }
+  .tap-off { opacity: 0.55; }
   .muted { color: #8d7b60; }
   .subhead { margin: 0.7rem 0 0.25rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: #8d7b60; }
   ul.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
@@ -417,6 +525,11 @@ namespace {
   <span id="status">not connected</span>
 </header>
 <div id="error"></div>
+<div id="cmdmsg"></div>
+<div id="banner" class="banner" hidden>
+  <span id="banner-text"></span>
+  <button id="banner-cancel" type="button">Cancel</button>
+</div>
 <main id="app"></main>
 <script>
 (function () {
@@ -426,10 +539,68 @@ namespace {
   var where = document.getElementById("where");
   var status = document.getElementById("status");
   var errorEl = document.getElementById("error");
+  var cmdEl = document.getElementById("cmdmsg");
+  var banner = document.getElementById("banner");
+  var bannerText = document.getElementById("banner-text");
   var lastGood = 0;
+  var seq = 0;
+  var pollTimer = null;
   var assets = {};
   var fetching = {};
   var lists = ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "wizard", "domain"];
+
+  function sendCommand(cmd, args) {
+    if (!token) return;
+    seq += 1;
+    var body = JSON.stringify({ seq: seq, cmd: cmd, args: args || {} });
+    fetch("/api/command", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Companion-Token": token },
+      body: body
+    })
+      .then(function (r) {
+        return r.json().then(function (b) { return { status: r.status, body: b }; });
+      })
+      .then(function (res) {
+        if (!res.body || !res.body.ok) {
+          cmdEl.textContent = "command: " + ((res.body && (res.body.message || res.body.code)) || ("HTTP " + res.status));
+          return;
+        }
+        cmdEl.textContent = "";
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, 60);
+      })
+      .catch(function (e) {
+        cmdEl.textContent = "command: " + e.message;
+      });
+  }
+
+  document.getElementById("banner-cancel").addEventListener("click", function () {
+    sendCommand("target_cancel", {});
+  });
+
+  function refreshBanner(t) {
+    if (t && t.armed) {
+      banner.hidden = false;
+      var mode = t.state === 1 ? "ground point" : (t.state === 2 ? "target" : "aim");
+      bannerText.textContent = "Aim on TV: A casts, B cancels  -  " + (t.name || "ability") + " (" + mode + ")";
+    } else {
+      banner.hidden = true;
+      bannerText.textContent = "";
+    }
+  }
+
+  function makeTappable(li, enabled, args) {
+    if (!enabled) {
+      li.classList.add("tap-off");
+      li.title = "Targeting is not available";
+      return;
+    }
+    li.classList.add("tap");
+    li.title = "Aim on TV";
+    li.addEventListener("click", function () { sendCommand("target_arm", args); });
+  }
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -488,6 +659,9 @@ namespace {
   function render(s) {
     where.textContent = (s.area || "no area") + "  " + s.screen + (s.world_active ? "" : " (menu)");
     app.textContent = "";
+    var caps = s.capabilities || {};
+    var canTarget = !!(caps.targeting && s.world_active);
+    refreshBanner(s.targeting);
 
     var party = el("section", "card wide");
     party.appendChild(el("h2", null, "Party  -  gold " + s.gold));
@@ -511,7 +685,7 @@ namespace {
     party.appendChild(pt);
     app.appendChild(party);
 
-    (s.party || []).forEach(function (m) {
+    (s.party || []).forEach(function (m, memberIndex) {
       var card = el("section", "card");
       card.appendChild(el("h2", null, m.present ? (m.name || ("#" + m.id)) : ("#" + m.id)));
       var pct = m.maxHp > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.maxHp))) : 0;
@@ -534,6 +708,7 @@ namespace {
           if (item.icon) li.appendChild(assetIcon(item.icon));
           li.appendChild(el("span", null, item.name || item.resref));
           li.appendChild(el("span", "slot", "#" + item.slot));
+          makeTappable(li, canTarget, { member: memberIndex, kind: "item", slot: item.slot, resref: item.resref });
         }));
       }
       if (m.spells && m.spells.length) {
@@ -542,6 +717,7 @@ namespace {
           var label = (spell.name || spell.resref) + "  L" + (spell.level + 1) + " " + (lists[spell.list] || "spell");
           if (spell.memorized || spell.castable) label += " " + spell.castable + "/" + spell.memorized;
           li.appendChild(el("span", null, label));
+          makeTappable(li, canTarget, { member: memberIndex, kind: "spell", list: spell.list, level: spell.level, resref: spell.resref });
         }));
       }
       app.appendChild(card);
@@ -596,7 +772,10 @@ namespace {
         errorEl.textContent = "snapshot: " + e.message + (token ? "" : " (open this page with ?t=<token>)");
         status.textContent = lastGood ? ("stale " + Math.round((Date.now() - lastGood) / 1000) + "s") : "not connected";
       })
-      .then(function () { setTimeout(poll, 500); });
+      .then(function () {
+        if (pollTimer) clearTimeout(pollTimer);
+        pollTimer = setTimeout(poll, 500);
+      });
   }
   poll();
 })();
@@ -607,6 +786,43 @@ namespace {
 
     // ---- Server thread ----------------------------------------------------
 
+    // Sends one parsed command to the main thread and waits for its reply.
+    CommandReply SubmitCommand(Runtime& r, const Command& command)
+    {
+        if (command.hasSeq) {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            int status = 200;
+            std::string cached;
+            if (r.sequenceCache.Lookup(command.seq, &status, &cached)) {
+                CommandReply reply;
+                reply.status = status;
+                reply.body = cached;
+                return reply;
+            }
+        }
+        std::shared_ptr<CommandJob> job = std::make_shared<CommandJob>();
+        job->command = command;
+        {
+            std::lock_guard<std::mutex> lock(r.mutex);
+            r.pendingCommands.push_back(job);
+        }
+        {
+            std::unique_lock<std::mutex> lock(r.mutex);
+            r.commandCv.wait_for(lock, std::chrono::milliseconds(5000), [&] {
+                return job->done || r.stop.load() || !r.enabled;
+            });
+            if (!job->done) {
+                job->done = true;
+                job->reply.status = 503;
+                job->reply.body = CommandReplyJson(false, command.seq, "not_ready", "command not answered");
+            }
+            if (command.hasSeq) {
+                r.sequenceCache.Record(command.seq, job->reply.status, job->reply.body);
+            }
+            return job->reply;
+        }
+    }
+
     void ServeConnection(Runtime& r, net::Handle client)
     {
         std::string head;
@@ -614,11 +830,26 @@ namespace {
             net::CloseClient(client);
             return;
         }
+        const size_t headEnd = head.find("\r\n\r\n");
+        std::string headOnly = headEnd == std::string::npos ? head : head.substr(0, headEnd + 4);
+        std::string body = headEnd == std::string::npos ? std::string() : head.substr(headEnd + 4);
         HttpRequest request;
         std::string response;
-        if (!ParseHttpRequest(head, &request)) {
+        if (!ParseHttpRequest(headOnly, &request)) {
             response = BuildHttpResponse(400, "application/json", "{\"error\":\"bad request\"}", false);
         } else {
+            if (request.contentLength > 0) {
+                if (body.size() < request.contentLength && !net::ReadMore(client, request.contentLength - body.size(), &body)) {
+                    net::SendAll(client, BuildHttpResponse(400, "application/json", "{\"error\":\"bad request\"}", false));
+                    net::CloseClient(client);
+                    return;
+                }
+                if (body.size() > request.contentLength)
+                    body.resize(request.contentLength);
+            } else {
+                body.clear();
+            }
+            request.body = body;
             std::string snapshot;
             bool replay = true;
             std::string token;
@@ -628,8 +859,15 @@ namespace {
                 replay = r.replay;
                 token = r.token;
             }
-            const AssetLookup assets = [&r](const std::string& name) { return ResolveAsset(r, name); };
-            response = HandleHttpRequest(request, token, snapshot, replay, assets);
+            if (request.path == "/api/command") {
+                const CommandSubmit submit = [&r](const HttpRequest&, const Command& command) {
+                    return SubmitCommand(r, command);
+                };
+                response = HandleCommandHttpRequest(request, token, replay, submit);
+            } else {
+                const AssetLookup assets = [&r](const std::string& name) { return ResolveAsset(r, name); };
+                response = HandleHttpRequest(request, token, snapshot, replay, assets);
+            }
         }
         net::SendAll(client, response);
         net::CloseClient(client);
@@ -649,7 +887,10 @@ namespace {
     {
         net::Listener listener;
         int boundPort = 0;
-        if (!net::ListenLoopback(r.port, &listener, &boundPort))
+        const bool ok = r.bind == BindAddress::Lan
+            ? net::ListenAny(r.port, &listener, &boundPort)
+            : net::ListenLoopback(r.port, &listener, &boundPort);
+        if (!ok)
             return false;
         r.port = boundPort;
         r.stop.store(false);
@@ -705,6 +946,440 @@ bool ParsePort(const char* text, int* port)
     return true;
 }
 
+bool ParseBind(const char* text, BindAddress* bind)
+{
+    if (bind)
+        *bind = BindAddress::Loopback;
+    if (!text)
+        return true;
+    const std::string value = Lower(Trim(text));
+    if (value.empty() || value == "loopback") {
+        if (bind)
+            *bind = BindAddress::Loopback;
+        return true;
+    }
+    if (value == "lan") {
+        if (bind)
+            *bind = BindAddress::Lan;
+        return true;
+    }
+    return false;
+}
+
+namespace {
+
+    // A tiny JSON reader for POST /api/command (objects, arrays and scalars;
+    // no dependency). Numbers keep an integer view when they are integral.
+    struct JsonValue {
+        enum class Type { Null,
+            Bool,
+            Number,
+            String,
+            Object,
+            Array };
+        Type type = Type::Null;
+        bool boolean = false;
+        int64_t integer = 0;
+        bool isInteger = false;
+        std::string string;
+        std::map<std::string, JsonValue> object;
+        std::vector<JsonValue> array;
+    };
+
+    class JsonReader {
+    public:
+        explicit JsonReader(const std::string& text)
+            : text_(text)
+        {
+        }
+
+        bool Parse(JsonValue* out)
+        {
+            SkipSpace();
+            if (!ReadValue(out, 0))
+                return false;
+            SkipSpace();
+            return pos_ == text_.size();
+        }
+
+    private:
+        void SkipSpace()
+        {
+            while (pos_ < text_.size() && (text_[pos_] == ' ' || text_[pos_] == '\t' || text_[pos_] == '\r' || text_[pos_] == '\n'))
+                ++pos_;
+        }
+
+        bool Literal(const char* word)
+        {
+            const size_t n = std::strlen(word);
+            if (text_.compare(pos_, n, word) != 0)
+                return false;
+            pos_ += n;
+            return true;
+        }
+
+        bool ReadString(std::string* out)
+        {
+            if (pos_ >= text_.size() || text_[pos_] != '"')
+                return false;
+            ++pos_;
+            out->clear();
+            while (pos_ < text_.size()) {
+                const unsigned char c = static_cast<unsigned char>(text_[pos_++]);
+                if (c == '"')
+                    return true;
+                if (c < 0x20)
+                    return false;
+                if (c != '\\') {
+                    out->push_back(static_cast<char>(c));
+                    continue;
+                }
+                if (pos_ >= text_.size())
+                    return false;
+                const char esc = text_[pos_++];
+                switch (esc) {
+                case '"':
+                case '\\':
+                case '/':
+                    out->push_back(esc);
+                    break;
+                case 'b':
+                    out->push_back('\b');
+                    break;
+                case 'f':
+                    out->push_back('\f');
+                    break;
+                case 'n':
+                    out->push_back('\n');
+                    break;
+                case 'r':
+                    out->push_back('\r');
+                    break;
+                case 't':
+                    out->push_back('\t');
+                    break;
+                case 'u': {
+                    if (pos_ + 4 > text_.size())
+                        return false;
+                    unsigned code = 0;
+                    for (int i = 0; i < 4; ++i) {
+                        const char h = text_[pos_++];
+                        code <<= 4;
+                        if (h >= '0' && h <= '9')
+                            code |= static_cast<unsigned>(h - '0');
+                        else if (h >= 'a' && h <= 'f')
+                            code |= static_cast<unsigned>(h - 'a' + 10);
+                        else if (h >= 'A' && h <= 'F')
+                            code |= static_cast<unsigned>(h - 'A' + 10);
+                        else
+                            return false;
+                    }
+                    if (code < 0x80) {
+                        out->push_back(static_cast<char>(code));
+                    } else if (code < 0x800) {
+                        out->push_back(static_cast<char>(0xC0 | (code >> 6)));
+                        out->push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                    } else {
+                        out->push_back(static_cast<char>(0xE0 | (code >> 12)));
+                        out->push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+                        out->push_back(static_cast<char>(0x80 | (code & 0x3F)));
+                    }
+                    break;
+                }
+                default:
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        bool ReadNumber(JsonValue* out)
+        {
+            const size_t start = pos_;
+            if (pos_ < text_.size() && text_[pos_] == '-')
+                ++pos_;
+            const size_t digits = pos_;
+            while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+                ++pos_;
+            if (pos_ == digits)
+                return false;
+            bool integral = true;
+            if (pos_ < text_.size() && text_[pos_] == '.') {
+                integral = false;
+                ++pos_;
+                const size_t frac = pos_;
+                while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+                    ++pos_;
+                if (pos_ == frac)
+                    return false;
+            }
+            if (pos_ < text_.size() && (text_[pos_] == 'e' || text_[pos_] == 'E')) {
+                integral = false;
+                ++pos_;
+                if (pos_ < text_.size() && (text_[pos_] == '+' || text_[pos_] == '-'))
+                    ++pos_;
+                const size_t exp = pos_;
+                while (pos_ < text_.size() && text_[pos_] >= '0' && text_[pos_] <= '9')
+                    ++pos_;
+                if (pos_ == exp)
+                    return false;
+            }
+            out->type = JsonValue::Type::Number;
+            out->isInteger = false;
+            if (integral) {
+                const std::string digitsText = text_.substr(start, pos_ - start);
+                errno = 0;
+                char* end = nullptr;
+                const long long value = std::strtoll(digitsText.c_str(), &end, 10);
+                if (errno == 0 && end && *end == '\0') {
+                    out->integer = static_cast<int64_t>(value);
+                    out->isInteger = true;
+                }
+            }
+            return true;
+        }
+
+        bool ReadValue(JsonValue* out, int depth)
+        {
+            if (depth > 32 || pos_ >= text_.size())
+                return false;
+            SkipSpace();
+            if (pos_ >= text_.size())
+                return false;
+            const char c = text_[pos_];
+            if (c == '{') {
+                ++pos_;
+                out->type = JsonValue::Type::Object;
+                SkipSpace();
+                if (pos_ < text_.size() && text_[pos_] == '}') {
+                    ++pos_;
+                    return true;
+                }
+                for (;;) {
+                    SkipSpace();
+                    std::string key;
+                    if (!ReadString(&key))
+                        return false;
+                    SkipSpace();
+                    if (pos_ >= text_.size() || text_[pos_] != ':')
+                        return false;
+                    ++pos_;
+                    JsonValue value;
+                    if (!ReadValue(&value, depth + 1))
+                        return false;
+                    out->object[key] = std::move(value);
+                    SkipSpace();
+                    if (pos_ >= text_.size())
+                        return false;
+                    if (text_[pos_] == ',') {
+                        ++pos_;
+                        continue;
+                    }
+                    if (text_[pos_] == '}') {
+                        ++pos_;
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            if (c == '[') {
+                ++pos_;
+                out->type = JsonValue::Type::Array;
+                SkipSpace();
+                if (pos_ < text_.size() && text_[pos_] == ']') {
+                    ++pos_;
+                    return true;
+                }
+                for (;;) {
+                    JsonValue value;
+                    if (!ReadValue(&value, depth + 1))
+                        return false;
+                    out->array.push_back(std::move(value));
+                    SkipSpace();
+                    if (pos_ >= text_.size())
+                        return false;
+                    if (text_[pos_] == ',') {
+                        ++pos_;
+                        continue;
+                    }
+                    if (text_[pos_] == ']') {
+                        ++pos_;
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            if (c == '"') {
+                out->type = JsonValue::Type::String;
+                return ReadString(&out->string);
+            }
+            if (c == '-' || (c >= '0' && c <= '9')) {
+                return ReadNumber(out);
+            }
+            if (c == 't') {
+                if (!Literal("true"))
+                    return false;
+                out->type = JsonValue::Type::Bool;
+                out->boolean = true;
+                return true;
+            }
+            if (c == 'f') {
+                if (!Literal("false"))
+                    return false;
+                out->type = JsonValue::Type::Bool;
+                out->boolean = false;
+                return true;
+            }
+            if (c == 'n') {
+                if (!Literal("null"))
+                    return false;
+                out->type = JsonValue::Type::Null;
+                return true;
+            }
+            return false;
+        }
+
+        const std::string& text_;
+        size_t pos_ = 0;
+    };
+
+    const JsonValue* FindField(const JsonValue& object, const char* key)
+    {
+        if (object.type != JsonValue::Type::Object)
+            return nullptr;
+        const auto it = object.object.find(key);
+        return it == object.object.end() ? nullptr : &it->second;
+    }
+
+    bool ReadIntField(const JsonValue& object, const char* key, bool required, int64_t* value, bool* present)
+    {
+        const JsonValue* field = FindField(object, key);
+        if (!field) {
+            if (required)
+                return false;
+            if (present)
+                *present = false;
+            return true;
+        }
+        if (field->type != JsonValue::Type::Number || !field->isInteger)
+            return false;
+        *value = field->integer;
+        if (present)
+            *present = true;
+        return true;
+    }
+
+} // namespace
+
+bool ParseCommand(const std::string& body, Command* command, std::string* error)
+{
+    const auto fail = [&](const char* message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (!command)
+        return false;
+    *command = Command();
+    if (error)
+        error->clear();
+    if (body.size() > 65536)
+        return fail("command too large");
+    JsonValue root;
+    JsonReader reader(body);
+    if (!reader.Parse(&root) || root.type != JsonValue::Type::Object)
+        return fail("malformed JSON");
+
+    int64_t seq = 0;
+    if (!ReadIntField(root, "seq", true, &seq, nullptr))
+        return fail("missing or invalid seq");
+    command->seq = seq;
+    command->hasSeq = true;
+    const JsonValue* cmd = FindField(root, "cmd");
+    if (!cmd || cmd->type != JsonValue::Type::String || cmd->string.empty())
+        return fail("missing cmd");
+    command->cmd = cmd->string;
+
+    if (command->cmd == "target_cancel")
+        return true;
+    if (command->cmd != "target_arm")
+        return fail("unknown command");
+
+    const JsonValue* args = FindField(root, "args");
+    if (!args || args->type != JsonValue::Type::Object)
+        return fail("missing args");
+    const JsonValue* kind = FindField(*args, "kind");
+    if (!kind || kind->type != JsonValue::Type::String || (kind->string != "spell" && kind->string != "item"))
+        return fail("kind must be spell or item");
+    command->kind = kind->string;
+    if (!ReadIntField(*args, "member", true, &seq, nullptr))
+        return fail("missing or invalid member");
+    command->member = static_cast<int>(seq);
+
+    int64_t number = 0;
+    bool present = false;
+    if (!ReadIntField(*args, "list", false, &number, &present))
+        return fail("invalid list");
+    command->list = present ? static_cast<int>(number) : -1;
+    present = false;
+    if (!ReadIntField(*args, "level", false, &number, &present))
+        return fail("invalid level");
+    command->level = present ? static_cast<int>(number) : -1;
+
+    const JsonValue* resref = FindField(*args, "resref");
+    if (resref) {
+        if (resref->type != JsonValue::Type::String)
+            return fail("invalid resref");
+        command->resref = resref->string;
+    }
+    present = false;
+    if (!ReadIntField(*args, "slot", false, &number, &present))
+        return fail("invalid slot");
+    command->slot = present ? static_cast<int>(number) : -1;
+    if (command->kind == "spell" && command->resref.empty())
+        return fail("missing resref");
+    if (command->kind == "item" && command->slot < 0)
+        return fail("missing slot");
+    return true;
+}
+
+std::string CommandReplyJson(bool ok, int64_t seq, const std::string& code, const std::string& message)
+{
+    if (ok)
+        return "{\"ok\":true,\"seq\":" + std::to_string(seq) + "}";
+    std::string out = "{\"ok\":false,\"seq\":" + std::to_string(seq) + ",\"code\":" + JsonString(code);
+    if (!message.empty())
+        out += ",\"message\":" + JsonString(message);
+    return out + "}";
+}
+
+bool SequenceCache::Lookup(int64_t seq, int* statusOut, std::string* replyOut) const
+{
+    if (!have || seq != lastSeq)
+        return false;
+    if (statusOut)
+        *statusOut = status;
+    if (replyOut)
+        *replyOut = reply;
+    return true;
+}
+
+void SequenceCache::Record(int64_t seq, int status, const std::string& reply)
+{
+    have = true;
+    lastSeq = seq;
+    this->status = status;
+    this->reply = reply;
+}
+
+void SequenceCache::Clear()
+{
+    have = false;
+    lastSeq = 0;
+    status = 200;
+    reply.clear();
+}
+
 std::string GenerateToken()
 {
     std::random_device device;
@@ -748,14 +1423,8 @@ std::string ToJson(const Snapshot& snapshot)
             + ", \"hp\": " + Number(e.hp) + ", \"max_hp\": " + Number(e.maxHp) + "}";
     }
     enemies += "]";
-    std::string doors = "[";
-    for (size_t i = 0; i < snapshot.doors.size(); ++i) {
-        const Door& d = snapshot.doors[i];
-        doors += std::string(i ? ", " : "") + "{\"name\": " + JsonString(d.name)
-            + ", \"open\": " + (d.open ? "true" : "false")
-            + ", \"locked\": " + (d.locked ? "true" : "false") + "}";
-    }
-    doors += "]";
+    const std::string doors = DoorsJson(snapshot.doors);
+    const bool liveWorld = !snapshot.replay && snapshot.worldActive;
     return "{\"replay\": " + std::string(snapshot.replay ? "true" : "false")
         + ", \"ready\": " + (snapshot.ready ? "true" : "false")
         + ", \"has_game\": " + (snapshot.hasGame ? "true" : "false")
@@ -766,9 +1435,12 @@ std::string ToJson(const Snapshot& snapshot)
         + ", \"gold\": " + Number(snapshot.partyGold)
         + ", \"container\": " + Number(snapshot.container)
         + ", \"dialog_active\": " + Number(snapshot.dialogActive)
+        + ", \"targeting\": " + (liveWorld ? TargetingJson(snapshot.targeting) : std::string("null"))
+        + ", \"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}"
         + ", \"party\": " + party
         + ", \"enemies\": " + enemies
         + ", \"doors\": " + doors
+        + ", \"containers\": " + (liveWorld ? ContainersJson(snapshot.containers) : std::string("[]"))
         + ", \"journal\": " + JournalJson(snapshot.journal) + "}";
 }
 
@@ -821,7 +1493,19 @@ bool ParseHttpRequest(const std::string& head, HttpRequest* out)
         const std::string value = Trim(line.substr(colon + 1));
         if (key == "x-companion-token" && !value.empty())
             out->token = value;
-        else if (key == "connection") {
+        else if (key == "content-length") {
+            if (value.empty() || value.size() > 6)
+                return false;
+            size_t length = 0;
+            for (const char c : value) {
+                if (c < '0' || c > '9')
+                    return false;
+                length = length * 10 + static_cast<size_t>(c - '0');
+            }
+            if (length > 65536)
+                return false;
+            out->contentLength = length;
+        } else if (key == "connection") {
             const std::string lower = Lower(value);
             if (lower == "close")
                 out->keepAlive = false;
@@ -859,7 +1543,8 @@ bool NormalizeAssetName(const std::string& raw, std::string* name)
     return true;
 }
 
-std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly)
+std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly,
+    const char* allow)
 {
     std::string out = "HTTP/1.1 " + std::to_string(status) + " " + StatusText(status) + "\r\n";
     out += std::string("Content-Type: ") + (contentType ? contentType : "text/plain") + "\r\n";
@@ -868,11 +1553,33 @@ std::string BuildHttpResponse(int status, const char* contentType, const std::st
     out += "X-Content-Type-Options: nosniff\r\n";
     out += "Connection: close\r\n";
     if (status == 405)
-        out += "Allow: GET, HEAD\r\n";
+        out += std::string("Allow: ") + (allow ? allow : "GET, HEAD") + "\r\n";
     out += "\r\n";
     if (!headOnly)
         out += body;
     return out;
+}
+
+std::string HandleCommandHttpRequest(const HttpRequest& request, const std::string& expectedToken,
+    bool replayActive, const CommandSubmit& submit)
+{
+    if (request.method != "POST")
+        return BuildHttpResponse(405, "application/json", "{\"error\": \"method not allowed\"}", false, "POST");
+    if (!TokenMatches(expectedToken, request.token))
+        return BuildHttpResponse(401, "application/json", "{\"error\": \"unauthorized\"}", false);
+    if (replayActive)
+        return BuildHttpResponse(503, "application/json", "{\"error\": \"replay active\"}", false);
+    Command command;
+    std::string error;
+    if (!ParseCommand(request.body, &command, &error)) {
+        const int64_t seq = command.hasSeq ? command.seq : 0;
+        return BuildHttpResponse(400, "application/json", CommandReplyJson(false, seq, "bad_command", error), false);
+    }
+    if (!submit)
+        return BuildHttpResponse(503, "application/json",
+            CommandReplyJson(false, command.seq, "not_ready", "command handler unavailable"), false);
+    const CommandReply reply = submit(request, command);
+    return BuildHttpResponse(reply.status, "application/json", reply.body, false);
 }
 
 std::string HandleHttpRequest(const HttpRequest& request, const std::string& expectedToken,
@@ -914,6 +1621,18 @@ void SetSnapshotReader(SnapshotReader reader)
 {
     std::lock_guard<std::mutex> lock(R().mutex);
     R().reader = reader;
+}
+
+void SetCommandHandler(CommandHandler handler)
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    R().commandHandler = handler;
+}
+
+void SetStateTicker(StateTicker ticker)
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    R().stateTicker = ticker;
 }
 
 bool ReadSnapshotTest(Snapshot* snapshot)
@@ -981,6 +1700,20 @@ int Port()
     return R().port;
 }
 
+void SetBind(BindAddress bind)
+{
+    Runtime& r = R();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    if (!r.listening)
+        r.bind = bind;
+}
+
+BindAddress GetBind()
+{
+    std::lock_guard<std::mutex> lock(R().mutex);
+    return R().bind;
+}
+
 const std::string& Token()
 {
     return R().token;
@@ -1008,6 +1741,8 @@ void SetEnabled(bool enabled)
             r.replay = true;
             r.snapshotJson.clear();
             CancelPendingAssetsLocked(r);
+            CancelPendingCommandsLocked(r, 503, "not_ready", "companion stopped");
+            r.sequenceCache.Clear();
         }
         r.stop.store(true);
         if (r.thread.joinable())
@@ -1018,52 +1753,74 @@ void SetEnabled(bool enabled)
         r.havePump = false;
         return;
     }
+    BindAddress bind = BindAddress::Loopback;
     {
         std::lock_guard<std::mutex> lock(r.mutex);
         if (r.enabled)
             return;
         if (r.token.empty())
             r.token = GenerateToken();
+        bind = r.bind;
+        r.sequenceCache.Clear();
     }
     if (!StartServer(r)) {
         std::lock_guard<std::mutex> lock(r.mutex);
-        std::fprintf(stderr, "iwd2r: companion: could not listen on 127.0.0.1:%d\n", r.port);
+        std::fprintf(stderr, "iwd2r: companion: could not listen on %s:%d\n", bind == BindAddress::Lan ? "0.0.0.0" : "127.0.0.1", r.port);
         r.token.clear();
         return;
+    }
+    std::string host = "127.0.0.1";
+    if (bind == BindAddress::Lan) {
+        const std::string lan = net::LocalIpv4();
+        host = lan.empty() ? std::string("0.0.0.0") : lan;
     }
     std::lock_guard<std::mutex> lock(r.mutex);
     r.enabled = true;
     r.replay = true;
     r.havePump = false;
-    std::fprintf(stderr, "iwd2r: companion: http://127.0.0.1:%d/?t=%s\n", r.port, r.token.c_str());
+    std::fprintf(stderr, "iwd2r: companion: http://%s:%d/?t=%s\n", host.c_str(), r.port, r.token.c_str());
 }
 
 void Pump()
 {
     Runtime& r = R();
     SnapshotReader reader = nullptr;
+    CommandHandler handler = nullptr;
+    StateTicker ticker = nullptr;
     int port = kDefaultPort;
     {
         std::lock_guard<std::mutex> lock(r.mutex);
         if (!r.enabled || !r.listening)
             return;
         reader = r.reader;
+        handler = r.commandHandler;
+        ticker = r.stateTicker;
         port = r.port;
     }
     (void)port;
+    (void)handler;
     const bool replay = platform::replay::Active();
+    if (ticker)
+        ticker(replay);
     if (replay) {
         std::lock_guard<std::mutex> lock(r.mutex);
         r.replay = true;
         r.snapshotJson.clear();
         CancelPendingAssetsLocked(r);
+        CancelPendingCommandsLocked(r, 503, "replay_active", "replay active");
         r.lastPump = std::chrono::steady_clock::now();
         r.havePump = true;
         return;
     }
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.replay = false;
+    }
     // Asset requests wait for the main thread: decode them every pump, not
-    // only on the snapshot's 250 ms cadence.
+    // only on the snapshot's 250 ms cadence. At most one queued command
+    // runs per pump, on the main thread.
     ProcessPendingAssets(r);
+    ProcessPendingCommands(r);
     const auto now = std::chrono::steady_clock::now();
     if (r.havePump && now - r.lastPump < std::chrono::milliseconds(250))
         return;
