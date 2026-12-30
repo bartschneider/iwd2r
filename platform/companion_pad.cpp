@@ -345,6 +345,10 @@ uint32_t PadStateButtons(const gamepad::PadState& pad)
         bits |= kButtonDpadLeft;
     if (pad.dpadRight)
         bits |= kButtonDpadRight;
+    if (pad.paddleLeft)
+        bits |= kButtonPaddleLeft;
+    if (pad.paddleRight)
+        bits |= kButtonPaddleRight;
     return bits;
 }
 
@@ -369,6 +373,8 @@ gamepad::PadState StateToPad(const State& state)
     pad.dpadDown = (state.buttons & kButtonDpadDown) != 0;
     pad.dpadLeft = (state.buttons & kButtonDpadLeft) != 0;
     pad.dpadRight = (state.buttons & kButtonDpadRight) != 0;
+    pad.paddleLeft = (state.buttons & kButtonPaddleLeft) != 0;
+    pad.paddleRight = (state.buttons & kButtonPaddleRight) != 0;
     return pad;
 }
 

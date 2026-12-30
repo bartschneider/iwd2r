@@ -2132,6 +2132,8 @@ function menuHTML() {
     + '<div class="pad-row"><span class="pk">LB / RB</span><span class="pd">Next / previous view</span></div>'
     + '<div class="pad-row"><span class="pk">Y</span><span class="pd">Gear view</span></div>'
     + '<div class="pad-row"><span class="pk">X</span><span class="pd">Inventory on TV</span></div>'
+    + '<div class="pad-row"><span class="pk">L3 / R3</span><span class="pd">Toggle radial wheels</span></div>'
+    + '<div class="pad-row"><span class="pk">M1 / M2</span><span class="pd">Hold radial wheels</span></div>'
     + '</div></div>'
     + '<div class="menu-actions"><button class="btn btn-lrg focus" data-act="cmd-toast" data-msg="Settings are read-only in P4a">Save Settings</button>'
     + '<button class="btn btn-med" data-act="cmd-toast" data-msg="Connection healthy — HTTP 4 Hz' + (shell ? ' · UDP 60 Hz pad' : '') + '">Test Connection</button>'

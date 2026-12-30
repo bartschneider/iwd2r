@@ -18,7 +18,8 @@
 //                        int16 lx, ly, rx, ry, uint16 lt, rt, pad, reserved.
 //                        Pad -> PC. Buttons: bit 0 A, 1 B, 2 X, 3 Y, 4 LB,
 //                        5 RB, 6 Back, 7 Start, 8 LS, 9 RS, 10 D-pad up,
-//                        11 down, 12 left, 13 right; 14..31 zero.
+//                        11 down, 12 left, 13 right, 14 left back paddle
+//                        (M1), 15 right back paddle (M2); 16..31 zero.
 //   HAPTIC     16 bytes: header, uint16 ack_seq, uint8 motor_left,
 //                        motor_right, uint16 duration_ms, uint16 reserved.
 //                        PC -> pad; v1 ships the codec and a zero-rate
@@ -75,6 +76,8 @@ constexpr uint32_t kButtonDpadUp = 1u << 10;
 constexpr uint32_t kButtonDpadDown = 1u << 11;
 constexpr uint32_t kButtonDpadLeft = 1u << 12;
 constexpr uint32_t kButtonDpadRight = 1u << 13;
+constexpr uint32_t kButtonPaddleLeft = 1u << 14;
+constexpr uint32_t kButtonPaddleRight = 1u << 15;
 
 struct State {
     uint64_t session = 0;
@@ -127,7 +130,7 @@ bool EncodeHelloAck(const HelloAck& helloAck, std::vector<uint8_t>* out);
 // version 1 and the exact fixed size; fills out on success.
 bool DecodePacket(const uint8_t* data, size_t size, Packet* out);
 
-// The button mask for a normalized PadState (the 14 bits above).
+// The button mask for a normalized PadState (the 16 bits above).
 uint32_t PadStateButtons(const gamepad::PadState& pad);
 
 // Applies gamepad::Normalize to the raw axes and triggers and sets the button

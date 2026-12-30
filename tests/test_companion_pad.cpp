@@ -97,7 +97,8 @@ bool SamePad(const PadState& a, const PadState& b)
     return a.lx == b.lx && a.ly == b.ly && a.rx == b.rx && a.ry == b.ry
         && a.lt == b.lt && a.rt == b.rt && a.a == b.a && a.b == b.b && a.x == b.x && a.y == b.y
         && a.lb == b.lb && a.rb == b.rb && a.back == b.back && a.start == b.start
-        && a.ls == b.ls && a.rs == b.rs && a.dpadUp == b.dpadUp && a.dpadDown == b.dpadDown
+        && a.ls == b.ls && a.rs == b.rs && a.paddleLeft == b.paddleLeft && a.paddleRight == b.paddleRight
+        && a.dpadUp == b.dpadUp && a.dpadDown == b.dpadDown
         && a.dpadLeft == b.dpadLeft && a.dpadRight == b.dpadRight;
 }
 
@@ -172,6 +173,8 @@ PadState LocalPad(const State& state)
     pad.dpadDown = (state.buttons & kButtonDpadDown) != 0;
     pad.dpadLeft = (state.buttons & kButtonDpadLeft) != 0;
     pad.dpadRight = (state.buttons & kButtonDpadRight) != 0;
+    pad.paddleLeft = (state.buttons & kButtonPaddleLeft) != 0;
+    pad.paddleRight = (state.buttons & kButtonPaddleRight) != 0;
     return pad;
 }
 
@@ -349,22 +352,23 @@ TEST_CASE("companion pad: codecs round-trip all four packet types and reject bad
     }
 }
 
-TEST_CASE("companion pad: all 14 button bits and the normalized axes map to PadState", "[companion][pad]")
+TEST_CASE("companion pad: all 16 button bits and the normalized axes map to PadState", "[companion][pad]")
 {
     State state;
-    for (int bit = 0; bit < 14; ++bit) {
+    for (int bit = 0; bit < 16; ++bit) {
         state.buttons = 1u << bit;
         const PadState pad = StateToPad(state);
         CHECK(PadStateButtons(pad) == (1u << bit));
-        const bool flags[14] = {
+        const bool flags[16] = {
             pad.a, pad.b, pad.x, pad.y, pad.lb, pad.rb, pad.back, pad.start,
-            pad.ls, pad.rs, pad.dpadUp, pad.dpadDown, pad.dpadLeft, pad.dpadRight
+            pad.ls, pad.rs, pad.dpadUp, pad.dpadDown, pad.dpadLeft, pad.dpadRight,
+            pad.paddleLeft, pad.paddleRight
         };
-        for (int other = 0; other < 14; ++other)
+        for (int other = 0; other < 16; ++other)
             CHECK(flags[other] == (other == bit));
     }
-    // Bits 14..31 are reserved and ignored.
-    state.buttons = 0xFFFFC000u;
+    // Bits 16..31 are reserved and ignored.
+    state.buttons = 0xFFFF0000u;
     CHECK(PadStateButtons(StateToPad(state)) == 0u);
 
     // Axis extremes and zero through the receiver's Normalize.
@@ -712,6 +716,115 @@ TEST_CASE("companion pad: PollUdpPad and StepTest match the local SDL pad for th
     sendAndPoll(press, &udpPad);
     platform::gamepad::StepTest(udpPad, 0.016f, plain);
     CHECK(GetAsyncKeyState(VK_LBUTTON) == -32767);
+}
+
+TEST_CASE("companion pad: back-paddle bits 14 and 15 feed the same radial wheels as local paddles", "[companion][pad]")
+{
+    using platform::gamepad::Wheel;
+
+    // Wire bits: 14 is the left back paddle, 15 the right.
+    CHECK(kButtonPaddleLeft == (1u << 14));
+    CHECK(kButtonPaddleRight == (1u << 15));
+
+    State wire;
+    wire.session = 0x0102030405060708ull;
+    wire.buttons = kButtonPaddleLeft | kButtonPaddleRight;
+    std::vector<uint8_t> bytes;
+    REQUIRE(EncodeState(wire, &bytes));
+    REQUIRE(bytes.size() == kStateSize);
+    Packet decoded;
+    REQUIRE(DecodePacket(bytes.data(), bytes.size(), &decoded));
+    CHECK(decoded.type == PacketType::State);
+    CHECK((decoded.state.buttons & kButtonPaddleLeft) != 0);
+    CHECK((decoded.state.buttons & kButtonPaddleRight) != 0);
+    const PadState both = StateToPad(decoded.state);
+    CHECK(both.paddleLeft);
+    CHECK(both.paddleRight);
+    CHECK(PadStateButtons(both) == (kButtonPaddleLeft | kButtonPaddleRight));
+
+    PadGuard guard;
+    std::string token;
+    int port = 0;
+    REQUIRE(StartPad(&token, &port));
+    Client client;
+    uint64_t session = 0;
+    REQUIRE(Pair(client, port, token, &session));
+
+    World world = BaseWorld();
+    Mapper udpMapper;
+    Mapper localMapper;
+    uint16_t seq = 0;
+    auto sendAndPoll = [&](uint32_t buttons, int16_t lx) {
+        State state;
+        state.session = session;
+        state.seq = ++seq;
+        state.buttons = buttons;
+        state.lx = lx;
+        PadState udpPad;
+        REQUIRE(SendState(client, port, state));
+        REQUIRE(WaitForPad(state));
+        bool connected = false;
+        REQUIRE(PollUdpPad(&udpPad, &connected));
+        REQUIRE(connected);
+        return udpPad;
+    };
+    auto local = [&](bool left, bool right, int16_t lx) {
+        PadState pad;
+        pad.paddleLeft = left;
+        pad.paddleRight = right;
+        pad.lx = lx > 0 ? 1.0f : (lx < 0 ? -1.0f : 0.0f);
+        return pad;
+    };
+
+    // Left back paddle (bit 14): hold opens the quick-action wheel, stick
+    // right picks SPECIAL, release confirms it, exactly like the local pad.
+    PadState udpPad = sendAndPoll(kButtonPaddleLeft, 0);
+    Output out = udpMapper.Update(udpPad, 0.016f, world);
+    Output reference = localMapper.Update(local(true, false, 0), 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    CHECK(out.wheelSelection == -1);
+    CHECK(out.keys.empty());
+    CheckSameOutput(out, reference);
+
+    udpPad = sendAndPoll(kButtonPaddleLeft, 32767);
+    out = udpMapper.Update(udpPad, 0.016f, world);
+    reference = localMapper.Update(local(true, false, 32767), 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    CHECK(out.wheelSelection == 2);
+    CheckSameOutput(out, reference);
+
+    udpPad = sendAndPoll(0, 0);
+    out = udpMapper.Update(udpPad, 0.2f, world);
+    reference = localMapper.Update(local(false, false, 0), 0.2f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.size() == 1);
+    CHECK(out.keys[0].vk == 'V');
+    CheckSameOutput(out, reference);
+
+    // Right back paddle (bit 15): hold opens the screen wheel, stick right
+    // picks JOURNAL, release confirms it.
+    udpMapper = Mapper();
+    localMapper = Mapper();
+    udpPad = sendAndPoll(kButtonPaddleRight, 0);
+    out = udpMapper.Update(udpPad, 0.016f, world);
+    reference = localMapper.Update(local(false, true, 0), 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    CheckSameOutput(out, reference);
+
+    udpPad = sendAndPoll(kButtonPaddleRight, 32767);
+    out = udpMapper.Update(udpPad, 0.016f, world);
+    reference = localMapper.Update(local(false, true, 32767), 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    CHECK(out.wheelSelection == 2);
+    CheckSameOutput(out, reference);
+
+    udpPad = sendAndPoll(0, 0);
+    out = udpMapper.Update(udpPad, 0.2f, world);
+    reference = localMapper.Update(local(false, false, 0), 0.2f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.size() == 1);
+    CHECK(out.keys[0].vk == 'J');
+    CheckSameOutput(out, reference);
 }
 
 TEST_CASE("companion pad: a UDP pad acts on the world screen, nothing in replay, and times out like an unplugged pad", "[companion][pad][data]")
