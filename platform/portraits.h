@@ -49,6 +49,11 @@ bool Has(const std::string& name);
 // Whether a resource name is a small portrait's (it ends in S).
 bool Small(const std::string& name);
 
+// The pack's picture of a resource name (e.g. "HMF_L"), as XRGB8888 pixels
+// (kLarge or kSmall depending on Small(name)). False and none when the pack
+// has none, or its file is not a 24-bit BMP of that size.
+bool Read(const std::string& name, std::vector<uint32_t>* pixels);
+
 // A 24-bit uncompressed BMP of exactly this size (its width a multiple of 4)
 // as XRGB8888; false, and nothing read past the header, for anything else.
 bool ReadBmp(const std::string& path, Size size, std::vector<uint32_t>* pixels);

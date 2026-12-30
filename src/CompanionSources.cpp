@@ -28,9 +28,16 @@
 #include "CItem.h"
 #include "CScreenWorld.h"
 #include "CSpell.h"
+#include "CRuleTables.h"
+#include "CTimerWorld.h"
+#include "CUIControlTextDisplay.h"
+#include "CUIPanel.h"
+#include "CWorldMap.h"
 #include "CompanionTargeting.h"
+#include "msvc_atol.h"
 #include "platform/companion.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -40,6 +47,7 @@ namespace {
 
 using platform::companion::Container;
 using platform::companion::Door;
+using platform::companion::Effect;
 using platform::companion::Enemy;
 using platform::companion::Item;
 using platform::companion::JournalEntry;
@@ -151,6 +159,75 @@ std::string ResRefString(const CResRef& resRef)
 {
     const CString text = resRef.GetResRefStr();
     return std::string(static_cast<const char*>(text));
+}
+
+std::string CStringText(const CString& text)
+{
+    const char* value = static_cast<const char*>(text);
+    return value ? std::string(value) : std::string();
+}
+
+std::string ResRefBytes(const BYTE* bytes, size_t size)
+{
+    size_t length = 0;
+    while (length < size && bytes[length] != 0)
+        ++length;
+    return std::string(reinterpret_cast<const char*>(bytes), length);
+}
+
+std::string FetchText(STRREF strRef);
+
+// The human-readable name of an area from WORLDMAP.2DA's area label, else
+// the area resref itself.
+std::string AreaDisplayName(CInfGame* game, const std::string& area)
+{
+    if (area.empty())
+        return area;
+    CWorldMap* map = game->GetWorldMap(CString(area.c_str()));
+    if (!map || map->m_cHeader.m_nMapCount == 0 || !map->m_pData || !map->m_ppAreas)
+        return area;
+    DWORD index = 0;
+    if (map->m_pData[0].m_nAreas == 0 || !map->GetAreaIndex(0, CResRef(area.c_str()), index))
+        return area;
+    CWorldMapArea* worldArea = map->GetArea(0, index);
+    if (!worldArea || worldArea->m_strLabel == static_cast<STRREF>(-1) || worldArea->m_strLabel == 0)
+        return area;
+    const std::string label = FetchText(worldArea->m_strLabel);
+    return label.empty() ? area : label;
+}
+
+// The world text display (the bottom message/combat log, or the dialog
+// display while a conversation runs), read under the display's own lock as
+// CollectDialogOptions does (src/ControllerSources.cpp).
+void ReadCombatLog(CScreenWorld* world, Snapshot* out)
+{
+    if (!world)
+        return;
+    CUIControlTextDisplay* display = world->m_pActiveDialogDisplay;
+    if (!display || !display->m_pPanel || !display->m_plstStrings)
+        return;
+    if (!display->m_pPanel->m_bActive || !display->m_bActive)
+        return;
+    std::vector<std::string> lines;
+    {
+        CSingleLock lock(&display->field_A8E, TRUE);
+        POSITION pos = display->m_plstStrings->GetHeadPosition();
+        while (pos != NULL) {
+            CDisplayString* line = display->m_plstStrings->GetNext(pos);
+            if (!line)
+                continue;
+            std::string text = CStringText(line->GetString());
+            if (text.empty())
+                continue;
+            const std::string label = CStringText(line->GetLabel());
+            if (!label.empty())
+                text = label + ": " + text;
+            lines.push_back(std::move(text));
+        }
+    }
+    if (lines.size() > 16)
+        lines.erase(lines.begin(), lines.end() - 16);
+    out->combatLog = std::move(lines);
 }
 
 // A TLK string through the same table the screens use (journal entries and
@@ -309,6 +386,49 @@ void ReadParty(CInfGame* game, Snapshot* out)
             member.xp = sprite->m_baseStats.m_xp;
             member.gold = sprite->m_baseStats.m_gold;
             member.level = sprite->m_baseStats.m_characterLevel;
+            member.portrait = ResRefBytes(sprite->m_baseStats.m_portraitLarge, sizeof(sprite->m_baseStats.m_portraitLarge));
+            if (member.portrait.empty())
+                member.portrait = ResRefBytes(sprite->m_baseStats.m_portraitSmall, sizeof(sprite->m_baseStats.m_portraitSmall));
+            const CRuleTables& rule = game->GetRuleTables();
+            member.className = CStringText(rule.GetClassString(sprite->m_derivedStats.GetBestClass(), sprite->m_baseStats.m_specialization));
+            member.raceName = CStringText(rule.GetRaceString(sprite->m_startTypeAI.m_nRace, sprite->m_startTypeAI.m_nSubRace));
+            member.ac = sprite->GetAC();
+            int baseAttack = 0;
+            int attacks = 0;
+            int step = 0;
+            rule.sub_546B60(sprite, baseAttack, attacks, step, TRUE);
+            member.bab = baseAttack;
+            member.saveFort = rule.GetSavingThrow(sprite->m_startTypeAI, sprite->m_derivedStats,
+                sprite->m_baseStats.m_CONBase, CRuleTables::FORTITUDE);
+            member.saveRef = rule.GetSavingThrow(sprite->m_startTypeAI, sprite->m_derivedStats,
+                sprite->m_baseStats.m_DEXBase, CRuleTables::REFLEX);
+            member.saveWill = rule.GetSavingThrow(sprite->m_startTypeAI, sprite->m_derivedStats,
+                sprite->m_baseStats.m_WISBase, CRuleTables::WILL);
+            member.abilities[0] = sprite->m_derivedStats.m_nSTR;
+            member.abilities[1] = sprite->m_derivedStats.m_nDEX;
+            member.abilities[2] = sprite->m_derivedStats.m_nCON;
+            member.abilities[3] = sprite->m_derivedStats.m_nINT;
+            member.abilities[4] = sprite->m_derivedStats.m_nWIS;
+            member.abilities[5] = sprite->m_derivedStats.m_nCHR;
+            member.weight = static_cast<int>(sprite->GetCarriedWeight());
+            const INT strengthWeight = iwd2r_atol(rule.m_tStrengthMod.GetAt(CPoint(3, sprite->m_derivedStats.m_nSTR)));
+            member.maxWeight = static_cast<int>(static_cast<double>(static_cast<float>(rule.GetEncumbranceMod(sprite))) / 100.0
+                * static_cast<double>(static_cast<float>(strengthWeight)));
+            {
+                CTypedPtrList<CPtrList, int*> icons;
+                sprite->m_portraitIcons.CopyTo(icons);
+                POSITION iconPos = icons.GetHeadPosition();
+                while (iconPos != NULL) {
+                    const int32_t icon = static_cast<int32_t>(reinterpret_cast<INT_PTR>(icons.GetNext(iconPos)));
+                    Effect effect;
+                    effect.icon = "STATES2";
+                    effect.frame = icon;
+                    CString description;
+                    rule.GetCharacterStateDescription(icon, description);
+                    effect.name = CStringText(description);
+                    member.effects.push_back(effect);
+                }
+            }
             for (int k = 0; k < 64; ++k)
                 member.skills[k] = sprite->m_derivedStats.m_nSkills[k];
             ReadInventory(sprite, &member);
@@ -354,6 +474,10 @@ void ReadArea(CInfGame* game, bool worldActive, Snapshot* out)
             char resref[RESREF_SIZE + 1] = {};
             std::memcpy(resref, area->m_resRef.GetResRef(), RESREF_SIZE);
             out->area = resref;
+            if (CInfinity* infinity = area->GetInfinity()) {
+                out->mapWidth = infinity->nAreaX;
+                out->mapHeight = infinity->nAreaY;
+            }
             const CVisibilityMap& visibility = area->m_visibility;
             if (visibility.m_pMap) {
                 for (LONG i = 0; i < visibility.m_nMapSize; ++i) {
@@ -479,10 +603,34 @@ void ReadSnapshot(Snapshot* out)
     out->partyGold = game->m_gameSave.m_nPartyGold;
     ReadParty(game, out);
     ReadArea(game, out->worldActive, out);
+    out->areaName = AreaDisplayName(game, out->area);
     ReadJournal(game, out);
+    CScreenWorld* world = chitin->m_pEngineWorld;
+    out->paused = world && world->m_bPaused != FALSE;
+    out->partyAi = game->m_bPartyAI != FALSE;
+    out->chapter = (std::max)(0, game->GetCurrentChapter());
+    if (CTimerWorld* timer = game->GetWorldTimer()) {
+        out->gameHour = timer->GetCurrentHour();
+        out->gameDay = static_cast<int>(timer->m_gameTime / CTimerWorld::TIMESCALE_MSEC_PER_DAY) + 1;
+        if (timer->IsDawn())
+            out->gamePhase = "dawn";
+        else if (timer->IsDay())
+            out->gamePhase = "day";
+        else if (timer->IsDusk())
+            out->gamePhase = "dusk";
+        else
+            out->gamePhase = "night";
+    }
+    out->weather = "clear";
+    if (world && world->m_weather.m_nCurrentWeather == 1)
+        out->weather = "rain";
+    else if (world && world->m_weather.m_nCurrentWeather == 2)
+        out->weather = "snow";
     if (out->worldActive) {
-        if (chitin->m_pEngineWorld)
-            out->dialogActive = chitin->m_pEngineWorld->m_internalLoadedDialog.field_54 != 0 ? 1 : 0;
+        if (world) {
+            out->dialogActive = world->m_internalLoadedDialog.field_54 != 0 ? 1 : 0;
+            ReadCombatLog(world, out);
+        }
         companion_targeting::Read(&out->targeting);
     }
 }

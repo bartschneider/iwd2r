@@ -14,12 +14,17 @@
 #include "CInfinity.h"
 #include "CScreenOptions.h"
 #include "CScreenWorld.h"
+#include "CResMosaic.h"
+#include "CVidMosaic.h"
 #include "CompanionTargeting.h"
 #include "engine_world.h"
 #include "platform/companion.h"
 #include "platform/companion_net.h"
 #include "platform/png.h"
 #include "platform/replay.h"
+#include "platform/ui_pack.h"
+
+#include <zlib.h>
 #include "render_surfaces.h"
 
 #include <algorithm>
@@ -112,6 +117,118 @@ void NewGameWithOneCharacter(const std::vector<BYTE>& bytes, const char* name)
         if (pGame->m_gameAreas[n] != NULL)
             pGame->m_gameAreas[n]->SortLists();
     }
+}
+
+// Builds a valid 4x HD mosaic override (ui/<name>.HDM) from the game's own
+// tiles: every tile is 4x nearest-neighbour with the same check CRC, so the
+// decoder's HD path accepts it exactly as the pack pipeline's output.
+bool WriteHdm(const std::string& name, const std::filesystem::path& file)
+{
+    CVidMosaic mosaic;
+    mosaic.SetResRef(CResRef(name.c_str()), FALSE, TRUE);
+    CResMosaic* res = mosaic.pRes;
+    if (!res || !res->Demand() || !res->m_pHeader)
+        return false;
+    const int across = res->m_pHeader->nXTiles;
+    const int down = res->m_pHeader->nYTiles;
+    const int tileSize = res->m_pHeader->nTileSize;
+    const int width = res->m_pHeader->nWidth;
+    const int height = res->m_pHeader->nHeight;
+    struct Piece {
+        int w = 0;
+        int h = 0;
+        uint32_t check = 0;
+        std::vector<unsigned char> packed;
+    };
+    std::vector<Piece> pieces;
+    for (int tile = 0; tile < across * down; ++tile) {
+        const int tx = tile % across;
+        const int ty = tile / across;
+        const int tw = std::min(tileSize, width - tx * tileSize);
+        const int th = std::min(tileSize, height - ty * tileSize);
+        std::vector<uint32_t> pixels(static_cast<size_t>(tw) * th);
+        RGBQUAD* palette = res->GetTilePalette(static_cast<UINT>(tile));
+        BYTE* data = res->GetTileData(static_cast<UINT>(tile), FALSE);
+        if (!palette || !data)
+            continue;
+        for (int i = 0; i < tw * th; ++i) {
+            const RGBQUAD& c = palette[data[i]];
+            const uint32_t rgb = static_cast<uint32_t>(c.rgbRed) << 16 | static_cast<uint32_t>(c.rgbGreen) << 8 | c.rgbBlue;
+            pixels[static_cast<size_t>(i)] = rgb == 0x00FF00u ? 0u : 0xFF000000u | rgb;
+        }
+        Piece piece;
+        piece.w = tw;
+        piece.h = th;
+        piece.check = platform::ui_pack::Check(pixels);
+        const int k = platform::ui_pack::kScale;
+        const int W = tw * k;
+        const int H = th * k;
+        std::vector<unsigned char> raw(1 + static_cast<size_t>(W) * H * 4);
+        raw[0] = 4;
+        unsigned char* bytes = raw.data() + 1;
+        const size_t row = static_cast<size_t>(W) * 4;
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const uint32_t p = pixels[static_cast<size_t>(y / k) * tw + static_cast<size_t>(x / k)];
+                unsigned char* at = bytes + static_cast<size_t>(y) * row + static_cast<size_t>(x) * 4;
+                at[0] = static_cast<unsigned char>(p & 0xFF);
+                at[1] = static_cast<unsigned char>(p >> 8 & 0xFF);
+                at[2] = static_cast<unsigned char>(p >> 16 & 0xFF);
+                at[3] = static_cast<unsigned char>(p >> 24 & 0xFF);
+            }
+            if (y != 0) {
+                unsigned char* rowAt = bytes + static_cast<size_t>(y) * row;
+                const unsigned char* prev = rowAt - row;
+                for (size_t i = 0; i < row; ++i)
+                    rowAt[i] = static_cast<unsigned char>(rowAt[i] + prev[i]);
+            }
+        }
+        uLongf packedSize = compressBound(static_cast<uLong>(raw.size()));
+        piece.packed.resize(packedSize);
+        if (compress2(piece.packed.data(), &packedSize, raw.data(), static_cast<uLong>(raw.size()), Z_BEST_SPEED) != Z_OK) {
+            res->Release();
+            return false;
+        }
+        piece.packed.resize(packedSize);
+        pieces.push_back(std::move(piece));
+    }
+    res->Release();
+    if (static_cast<int>(pieces.size()) != across * down)
+        return false;
+    const size_t header = 12 + static_cast<size_t>(pieces.size()) * 16;
+    uint32_t offset = static_cast<uint32_t>(header);
+    std::vector<unsigned char> out(header);
+    const auto u16 = [&](size_t at, uint32_t v) {
+        out[at] = static_cast<unsigned char>(v & 0xFF);
+        out[at + 1] = static_cast<unsigned char>(v >> 8 & 0xFF);
+    };
+    const auto u32 = [&](size_t at, uint32_t v) {
+        u16(at, v & 0xFFFF);
+        u16(at + 2, v >> 16);
+    };
+    out[0] = 'H';
+    out[1] = 'D';
+    out[2] = 'U';
+    out[3] = '1';
+    u16(4, static_cast<uint32_t>(pieces.size()));
+    u16(6, platform::ui_pack::kScale);
+    u32(8, 0);
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        const Piece& p = pieces[i];
+        const size_t at = 12 + i * 16;
+        u16(at, static_cast<uint32_t>(p.w));
+        u16(at + 2, static_cast<uint32_t>(p.h));
+        u32(at + 4, p.check);
+        u32(at + 8, offset);
+        u32(at + 12, static_cast<uint32_t>(p.packed.size()));
+        out.insert(out.end(), p.packed.begin(), p.packed.end());
+        offset += static_cast<uint32_t>(p.packed.size());
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::ofstream stream(file, std::ios::binary);
+    stream.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return static_cast<bool>(stream);
 }
 
 }
@@ -254,7 +371,7 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     CHECK(json.find("\"doors\": [{\"id\": 777, \"name\": \"DOOR01\", \"open\": true, \"locked\": false}]") != std::string::npos);
     CHECK(json.find("\"containers\": []") != std::string::npos);
     CHECK(json.find("\"targeting\": null") != std::string::npos);
-    CHECK(json.find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}") != std::string::npos);
+    CHECK(json.find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": [], \"assets_mos\": true, \"assets_map\": true, \"assets_hd\": ") != std::string::npos);
 
     // The replay flag rides along in the JSON.
     s.replay = true;
@@ -464,10 +581,10 @@ TEST_CASE("companion: HTTP requests parse, tokens compare and routes answer", "[
     asset.query = "name=spwi101c";
     asset.token = "secret";
     const std::string pngBytes = std::string("\x89PNG\r\n\x1a\n", 8) + "body";
-    const AssetLookup lookup = [&](const std::string& name) -> AssetResponse {
-        if (name == "SPWI101C")
+    const AssetLookup lookup = [&](const AssetRequest& request) -> AssetResponse {
+        if (request.name == "SPWI101C" && request.type == "bam" && request.frame == 0)
             return { 200, pngBytes, "" };
-        if (name == "MISSING")
+        if (request.name == "MISSING")
             return { 404, "", "asset not found" };
         return { 503, "", "asset not ready" };
     };
@@ -860,6 +977,32 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
         CHECK(item.resref.size() <= 8);
     }
     CHECK(snapshot.exploredCount > 0);
+    // P4a-UI snapshot fields: area name, map size, game clock, member sheet.
+    CHECK_FALSE(snapshot.areaName.empty());
+    CHECK(snapshot.mapWidth > 0);
+    CHECK(snapshot.mapHeight > 0);
+    CHECK(snapshot.chapter >= 0);
+    CHECK_FALSE(snapshot.gamePhase.empty());
+    CHECK_FALSE(snapshot.weather.empty());
+    CHECK_FALSE(member.portrait.empty());
+    CHECK_FALSE(member.className.empty());
+    CHECK_FALSE(member.raceName.empty());
+    CHECK(member.maxWeight >= 0);
+    CHECK(member.abilities[0] >= 1);
+    CHECK(member.abilities[1] >= 1);
+    CHECK(member.abilities[2] >= 1);
+    CHECK(member.abilities[3] >= 1);
+    CHECK(member.abilities[4] >= 1);
+    CHECK(member.abilities[5] >= 1);
+    {
+        const std::string json = ToJson(snapshot);
+        CHECK(json.find("\"area_name\": ") != std::string::npos);
+        CHECK(json.find("\"map_size\": {\"w\": ") != std::string::npos);
+        CHECK(json.find("\"combat_log\": [") != std::string::npos);
+        CHECK(json.find("\"portrait\": \"") != std::string::npos);
+        CHECK(json.find("\"abilities\": {\"str\": ") != std::string::npos);
+        CHECK(json.find("\"encumbrance\": {\"weight\": ") != std::string::npos);
+    }
     CHECK(snapshot.enemies.size() <= 64);
     for (const Door& door : snapshot.doors) {
         CHECK(door.id >= 0);
@@ -869,7 +1012,7 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
         CHECK(container.id >= 0);
         CHECK((container.kind == "container" || container.kind == "pile"));
     }
-    CHECK(ToJson(snapshot).find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}") != std::string::npos);
+    CHECK(ToJson(snapshot).find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": [], \"assets_mos\": true, \"assets_map\": true, \"assets_hd\": ") != std::string::npos);
     CHECK(ToJson(snapshot).find("\"targeting\": null") != std::string::npos);
 
     // Journal entries resolve through the TLK, including entries added now.
@@ -972,16 +1115,176 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     g_pBaldurChitin->pActiveEngine = previous;
 }
 
-TEST_CASE("companion: the Web App reads max_hp, sticks the targeting banner and marks passive spells", "[companion]")
+TEST_CASE("companion: the Web App is the live seven-view real-asset app", "[companion]")
 {
     const std::string html = WebAppHtml();
+    // Seven views + persistent party strip + bottom dock + targeting banner.
+    for (const char* view : { "map", "party", "gear", "spells", "tactics", "journal", "menu" }) {
+        CHECK(html.find(view) != std::string::npos);
+    }
+    CHECK(html.find("/api/snapshot") != std::string::npos);
+    CHECK(html.find("type=mos") != std::string::npos);
+    CHECK(html.find("type=bam") != std::string::npos);
+    CHECK(html.find("type=bmp") != std::string::npos);
+    CHECK(html.find("type=map") != std::string::npos);
+    CHECK(html.find("target_arm") != std::string::npos);
+    CHECK(html.find("target_cancel") != std::string::npos);
+    CHECK(html.find("Iwd2Shell") != std::string::npos);
     CHECK(html.find("m.max_hp") != std::string::npos);
     CHECK(html.find("e.max_hp") != std::string::npos);
     CHECK(html.find("maxHp") == std::string::npos);
-    CHECK(html.find("position: sticky; top: 0; z-index: 50;") != std::string::npos);
-    CHECK(html.find("min-height: 44px") != std::string::npos);
     CHECK(html.find("spell.targeted === false") != std::string::npos);
     CHECK(html.find("\"passive\"") != std::string::npos);
+    CHECK(html.find("<!doctype html>") != std::string::npos);
+}
+
+TEST_CASE("companion: the snapshot JSON carries P4a-UI world and member fields", "[companion]")
+{
+    Snapshot s;
+    s.ready = true;
+    s.hasGame = true;
+    s.screen = "world";
+    s.worldActive = true;
+    s.area = "AR1000";
+    s.areaName = "Targos Docks";
+    s.paused = true;
+    s.partyAi = true;
+    s.chapter = 2;
+    s.gameHour = 19;
+    s.gameDay = 4;
+    s.gamePhase = "dusk";
+    s.weather = "snow";
+    s.mapWidth = 3200;
+    s.mapHeight = 2304;
+    s.combatLog.push_back("Line one");
+    s.combatLog.push_back("Line \"two\"");
+    Member m;
+    m.id = 7;
+    m.present = true;
+    m.name = "Gareth";
+    m.portrait = "2MHUM2_L";
+    m.className = "Fighter";
+    m.raceName = "Human";
+    m.ac = 21;
+    m.bab = 4;
+    m.saveFort = 7;
+    m.saveRef = 2;
+    m.saveWill = 1;
+    m.abilities[0] = 17;
+    m.abilities[1] = 13;
+    m.abilities[2] = 16;
+    m.abilities[3] = 10;
+    m.abilities[4] = 11;
+    m.abilities[5] = 12;
+    m.weight = 68;
+    m.maxWeight = 110;
+    Effect effect;
+    effect.name = "Bless";
+    effect.frame = 17;
+    m.effects.push_back(effect);
+    s.party.push_back(m);
+    const std::string json = ToJson(s);
+    CHECK(json.find("\"area_name\": \"Targos Docks\"") != std::string::npos);
+    CHECK(json.find("\"paused\": true, \"party_ai\": true, \"chapter\": 2") != std::string::npos);
+    CHECK(json.find("\"game_time\": {\"hour\": 19, \"day\": 4, \"phase\": \"dusk\", \"weather\": \"snow\"}") != std::string::npos);
+    CHECK(json.find("\"map_size\": {\"w\": 3200, \"h\": 2304}") != std::string::npos);
+    CHECK(json.find("\"combat_log\": [\"Line one\", \"Line \\\"two\\\"\"]") != std::string::npos);
+    CHECK(json.find("\"portrait\": \"2MHUM2_L\", \"class_name\": \"Fighter\", \"race_name\": \"Human\", \"ac\": 21, \"bab\": 4") != std::string::npos);
+    CHECK(json.find("\"saves\": {\"fort\": 7, \"ref\": 2, \"will\": 1}") != std::string::npos);
+    CHECK(json.find("\"abilities\": {\"str\": 17, \"dex\": 13, \"con\": 16, \"int\": 10, \"wis\": 11, \"cha\": 12}") != std::string::npos);
+    CHECK(json.find("\"encumbrance\": {\"weight\": 68, \"max\": 110}") != std::string::npos);
+    CHECK(json.find("\"effects\": [{\"icon\": \"STATES2\", \"name\": \"Bless\", \"frame\": 17}]") != std::string::npos);
+}
+
+TEST_CASE("companion: /api/asset requests parse, cache keys separate types and HD, replay is 503", "[companion]")
+{
+    AssetRequest request;
+    std::string error;
+    REQUIRE(ParseAssetRequest("t=abc&name=spwi101c", &request, &error));
+    CHECK(request.name == "SPWI101C");
+    CHECK(request.type == "bam");
+    CHECK(request.frame == 0);
+    CHECK_FALSE(request.hasCrop);
+    CHECK(request.mask.empty());
+    REQUIRE(ParseAssetRequest("name=guiRec08&type=mos&crop=1,2,3,4&mask=oval", &request, &error));
+    CHECK(request.type == "mos");
+    CHECK(request.hasCrop);
+    CHECK(request.cropX == 1);
+    CHECK(request.cropY == 2);
+    CHECK(request.cropW == 3);
+    CHECK(request.cropH == 4);
+    CHECK(request.mask == "oval");
+    REQUIRE(ParseAssetRequest("name=MAPICONS&type=bam&frame=22", &request, &error));
+    CHECK(request.frame == 22);
+    REQUIRE(ParseAssetRequest("name=2MHUM2_L&type=bmp", &request, &error));
+    CHECK(request.type == "bmp");
+    REQUIRE(ParseAssetRequest("type=map&name=AR1000", &request, &error));
+    CHECK(request.type == "map");
+    CHECK(request.name == "AR1000");
+    REQUIRE(ParseAssetRequest("type=map", &request, &error));
+    CHECK(request.name.empty());
+    CHECK_FALSE(ParseAssetRequest("", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=../x", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=png", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=1,2,3", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=1,2,0,4", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=-1,2,3,4", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&mask=diamond", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=MAPICONS&frame=-1", &request, &error));
+
+    // Cache keys include type, frame, crop, mask and the HD flag; the plain
+    // default keeps the P4a key so old caches still serve.
+    AssetRequest plain;
+    plain.name = "SPWI101C";
+    CHECK(AssetCacheKey(plain, false) == "SPWI101C");
+    CHECK(AssetCacheKey(plain, true) != "SPWI101C");
+    CHECK(AssetCacheKey(plain, true).find("hd") != std::string::npos);
+    AssetRequest frame;
+    frame.name = "MAPICONS";
+    frame.frame = 22;
+    CHECK(AssetCacheKey(frame, false) != AssetCacheKey(plain, false));
+    CHECK(AssetCacheKey(frame, false).find("f22") != std::string::npos);
+    AssetRequest mos;
+    mos.name = "GUIREC08";
+    mos.type = "mos";
+    mos.hasCrop = true;
+    mos.cropX = 1;
+    mos.cropY = 2;
+    mos.cropW = 3;
+    mos.cropH = 4;
+    mos.mask = "oval";
+    const std::string baseKey = AssetCacheKey(mos, false);
+    CHECK(baseKey.find("mos") != std::string::npos);
+    CHECK(baseKey.find("c1-2-3-4") != std::string::npos);
+    CHECK(baseKey.find("oval") != std::string::npos);
+    CHECK(AssetCacheKey(mos, true) != baseKey);
+    CHECK(AssetCacheKey(mos, true).find("hd") != std::string::npos);
+    mos.mask = "circle";
+    CHECK(AssetCacheKey(mos, false) != baseKey);
+    mos.hasCrop = false;
+    mos.cropX = mos.cropY = mos.cropW = mos.cropH = 0;
+    CHECK(AssetCacheKey(mos, false) != baseKey);
+
+    // Replay is 503 for every asset type, before any lookup runs.
+    HttpRequest asset;
+    asset.method = "GET";
+    asset.path = "/api/asset";
+    asset.token = "secret";
+    bool called = false;
+    const AssetLookup lookup = [&](const AssetRequest&) -> AssetResponse {
+        called = true;
+        return { 200, "x", "" };
+    };
+    for (const char* query : { "name=GUIREC08&type=mos&crop=0,0,2,2", "name=2MHUM2_L&type=bmp", "type=map&name=AR1000" }) {
+        asset.query = query;
+        const std::string response = HandleHttpRequest(asset, "secret", "{}", true, lookup);
+        CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+    }
+    CHECK_FALSE(called);
+    asset.query = "name=GUIREC08&type=mos&crop=bad";
+    const std::string bad = HandleHttpRequest(asset, "secret", "{}", false, lookup);
+    CHECK(StartsWith(bad, "HTTP/1.1 400 Bad Request\r\n"));
+    CHECK_FALSE(called);
 }
 
 TEST_CASE("companion: the read side reports spellbook spells and icon cells", "[companion][data]")
@@ -1081,7 +1384,7 @@ TEST_CASE("companion: target_arm arms the TV cursor and synthetic A casts on a g
     CHECK(idle.worldActive);
     CHECK_FALSE(idle.targeting.armed);
     CHECK(ToJson(idle).find("\"targeting\": null") != std::string::npos);
-    CHECK(ToJson(idle).find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}") != std::string::npos);
+    CHECK(ToJson(idle).find("\"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": [], \"assets_mos\": true, \"assets_map\": true, \"assets_hd\": ") != std::string::npos);
 
     Command arm;
     arm.seq = 1;
@@ -1234,5 +1537,110 @@ TEST_CASE("companion: target_arm arms the TV cursor and synthetic A casts on a g
     companion_targeting::ResetForTest();
     game->SetState(0);
     game->GetGameSave()->m_mode = savedMode;
+    g_pBaldurChitin->pActiveEngine = previous;
+}
+
+
+TEST_CASE("companion: MOS crops scale 4x with the HD pack and 1x without", "[companion][data]")
+{
+    if (engine_world::DataDir() == nullptr) {
+        SKIP("[iwd2r-skip] IWD2_DATA unset");
+    }
+    std::string error;
+    REQUIRE(engine_world::StartEngine(error));
+    INFO(error);
+    platform::ui_pack::SetFolder("");
+
+    AssetRequest request;
+    request.type = "mos";
+    request.name = "GCOMM008";
+    request.hasCrop = true;
+    request.cropX = 1;
+    request.cropY = 1;
+    request.cropW = 4;
+    request.cropH = 3;
+    std::vector<unsigned char> png;
+    REQUIRE(DecodeAssetRequestTest(request, &png));
+    std::vector<uint32_t> pixels;
+    int width = 0;
+    int height = 0;
+    REQUIRE(platform::ReadPng(png, &pixels, &width, &height));
+    CHECK(width == 4);
+    CHECK(height == 3);
+
+    const std::filesystem::path root = std::filesystem::temp_directory_path()
+        / ("iwd2r_hd_mos_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(WriteHdm("GCOMM008", root / "ui" / "GCOMM008.HDM"));
+    REQUIRE(platform::ui_pack::SetFolder(root.string()));
+    REQUIRE(DecodeAssetRequestTest(request, &png));
+    pixels.clear();
+    REQUIRE(platform::ReadPng(png, &pixels, &width, &height));
+    CHECK(width == 16);
+    CHECK(height == 12);
+
+    // The HD circle mask zeroes the corners of the crop.
+    request.mask = "circle";
+    REQUIRE(DecodeAssetRequestTest(request, &png));
+    pixels.clear();
+    REQUIRE(platform::ReadPng(png, &pixels, &width, &height));
+    CHECK(width == 16);
+    CHECK(height == 12);
+
+    platform::ui_pack::SetFolder("");
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("companion: BMP portraits and the area map decode, the map needs the world screen", "[companion][data]")
+{
+    if (engine_world::DataDir() == nullptr) {
+        SKIP("[iwd2r-skip] IWD2_DATA unset");
+    }
+    std::string error;
+    REQUIRE(engine_world::StartEngine(error));
+    INFO(error);
+    engine_world::FramePump pump;
+    std::vector<BYTE> cre = engine_world::FinishedCharacter();
+    if (cre.empty()) {
+        SKIP("[iwd2r-skip] no CHR V2.2 file in the Characters folder");
+    }
+    REQUIRE(engine_world::NewGameInStartArea(cre) != NULL);
+    Snapshot snapshot;
+    REQUIRE(ReadSnapshotTest(&snapshot));
+    REQUIRE_FALSE(snapshot.party.empty());
+    REQUIRE_FALSE(snapshot.area.empty());
+
+    // A real portrait BMP decodes to its 210x330 game size (or 420x660 HD).
+    if (!snapshot.party[0].portrait.empty()) {
+        AssetRequest portrait;
+        portrait.type = "bmp";
+        portrait.name = snapshot.party[0].portrait;
+        std::vector<unsigned char> png;
+        REQUIRE(DecodeAssetRequestTest(portrait, &png));
+        std::vector<uint32_t> pixels;
+        int width = 0;
+        int height = 0;
+        REQUIRE(platform::ReadPng(png, &pixels, &width, &height));
+        CHECK(width >= 210);
+        CHECK(height >= 330);
+    }
+
+    // The active area map decodes with fog of war.
+    AssetRequest map;
+    map.type = "map";
+    map.name = snapshot.area;
+    std::vector<unsigned char> png;
+    REQUIRE(DecodeAssetRequestTest(map, &png));
+    std::vector<uint32_t> pixels;
+    int width = 0;
+    int height = 0;
+    REQUIRE(platform::ReadPng(png, &pixels, &width, &height));
+    CHECK(width >= 200);
+    CHECK(height >= 100);
+
+    // Off the world screen the map is refused (404 through the endpoint).
+    CBaldurEngine* previous = g_pBaldurChitin->GetActiveEngine();
+    g_pBaldurChitin->pActiveEngine = g_pBaldurChitin->m_pEngineOptions;
+    CHECK_FALSE(DecodeAssetRequestTest(map, &png));
     g_pBaldurChitin->pActiveEngine = previous;
 }

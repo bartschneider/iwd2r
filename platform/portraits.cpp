@@ -223,6 +223,23 @@ bool Has(const std::string& name)
     return s.files.count(Upper(name)) != 0;
 }
 
+bool Read(const std::string& name, std::vector<uint32_t>* pixels)
+{
+    if (!pixels)
+        return false;
+    pixels->clear();
+    State& s = S();
+    std::shared_ptr<const Picture> picture;
+    {
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        picture = Load(s, Upper(name));
+    }
+    if (!picture || picture->empty())
+        return false;
+    *pixels = *picture;
+    return true;
+}
+
 void Forget(const RECT& rect)
 {
     State& s = S();

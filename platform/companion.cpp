@@ -1,7 +1,10 @@
 #include "platform/companion.h"
 
 #include "platform/companion_net.h"
+#include "platform/companion_ui.h"
+#include "platform/portraits.h"
 #include "platform/replay.h"
+#include "platform/ui_pack.h"
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +30,7 @@ namespace {
     // ---- Shared state -----------------------------------------------------
 
     struct AssetJob {
+        AssetRequest request;
         bool done = false;
         bool ok = false;
         std::vector<unsigned char> png;
@@ -317,18 +321,18 @@ namespace {
             }
         }
         for (const auto& jobEntry : jobs) {
-            const std::string& name = jobEntry.first;
+            const std::string& key = jobEntry.first;
             const std::shared_ptr<AssetJob>& job = jobEntry.second;
             std::vector<unsigned char> png;
-            const bool ok = decoder(name, &png) && !png.empty();
+            const bool ok = decoder(job->request, &png) && !png.empty();
             if (ok)
-                WriteFileBytes(CachePath(dir, name), png);
+                WriteFileBytes(CachePath(dir, key), png);
             {
                 std::lock_guard<std::mutex> lock(r.mutex);
                 job->ok = ok;
                 job->png = ok ? std::move(png) : std::vector<unsigned char>();
                 job->done = true;
-                const auto it = r.pendingAssets.find(name);
+                const auto it = r.pendingAssets.find(key);
                 if (it != r.pendingAssets.end() && it->second == job)
                     r.pendingAssets.erase(it);
             }
@@ -371,7 +375,27 @@ namespace {
         r.commandCv.notify_all();
     }
 
-    AssetResponse ResolveAsset(Runtime& r, const std::string& name)
+    // Whether the HD pack would supply finer art for this request (the same
+    // test the decoder makes): part of the cache key so 1x and 4x never mix.
+    bool AssetIsHd(const AssetRequest& request)
+    {
+        if (request.type == "mos" || request.type == "map") {
+            return platform::ui_pack::Available()
+                && platform::ui_pack::Has(platform::ui_pack::Kind::Mosaic, request.name);
+        }
+        if (request.type == "bam")
+            return platform::ui_pack::Available() && platform::ui_pack::Has(platform::ui_pack::Kind::Cell, request.name);
+        if (request.type == "bmp") {
+            if (!platform::portraits::Available())
+                return false;
+            return platform::portraits::Has(request.name)
+                || platform::portraits::Has(request.name.size() + 2 <= 8 ? request.name + "_L" : request.name)
+                || platform::portraits::Has(request.name.size() + 2 <= 8 ? request.name + "_S" : request.name);
+        }
+        return false;
+    }
+
+    AssetResponse ResolveAsset(Runtime& r, const AssetRequest& request)
     {
         std::string dir;
         AssetDecoder decoder = nullptr;
@@ -380,8 +404,9 @@ namespace {
             dir = CacheDirOf(r);
             decoder = r.assetDecoder;
         }
+        const std::string key = AssetCacheKey(request, AssetIsHd(request));
         std::string cached;
-        if (ReadFileBytes(CachePath(dir, name), &cached))
+        if (ReadFileBytes(CachePath(dir, key), &cached))
             return { 200, cached, "" };
         if (!decoder)
             return { 503, "", "asset decoder unavailable" };
@@ -389,10 +414,11 @@ namespace {
         std::shared_ptr<AssetJob> job;
         {
             std::lock_guard<std::mutex> lock(r.mutex);
-            const auto it = r.pendingAssets.find(name);
+            const auto it = r.pendingAssets.find(key);
             if (it == r.pendingAssets.end()) {
                 job = std::make_shared<AssetJob>();
-                r.pendingAssets.emplace(name, job);
+                job->request = request;
+                r.pendingAssets.emplace(key, job);
             } else {
                 job = it->second;
             }
@@ -470,327 +496,6 @@ namespace {
             return "Error";
         }
     }
-
-    // ---- The embedded Web App ---------------------------------------------
-
-    const std::string kWebApp = R"HTML(<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>iwd2r companion</title>
-<style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #17130f; color: #e8dcc4; font: 15px/1.4 system-ui, sans-serif; }
-  header { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: baseline; padding: 0.75rem 1rem; background: #241d16; border-bottom: 1px solid #4a3a28; }
-  header h1 { margin: 0; font-size: 1.05rem; letter-spacing: 0.04em; color: #e0b45c; }
-  #status { margin-left: auto; font-size: 0.8rem; color: #9b8a6e; }
-  main { padding: 1rem; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-  .card { background: #211a13; border: 1px solid #4a3a28; border-radius: 6px; padding: 0.75rem; min-width: 0; }
-  .card h2 { margin: 0 0 0.4rem; font-size: 1rem; color: #f0e6d2; overflow-wrap: anywhere; }
-  .bar { height: 8px; background: #3a2d20; border-radius: 4px; overflow: hidden; margin: 0.3rem 0 0.45rem; }
-  .bar > span { display: block; height: 100%; background: #7db05a; }
-  .bar.hurt > span { background: #c8553d; }
-  .meta { display: grid; grid-template-columns: auto 1fr; gap: 0.1rem 0.6rem; font-size: 0.82rem; color: #bfae91; }
-  .meta dt { color: #8d7b60; }
-  .meta dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  .wide { grid-column: 1 / -1; }
-  table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
-  th, td { text-align: left; padding: 0.2rem 0.4rem; border-bottom: 1px solid #33281c; }
-  th { color: #8d7b60; font-weight: 500; }
-  #error, #cmdmsg { color: #e07a5f; padding: 0 1rem; min-height: 1.2rem; }
-  [hidden] { display: none !important; }
-  .banner { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 1rem; background: #3a2a14; border-bottom: 1px solid #8a6a2c; color: #ffe9b8; font-size: 0.9rem; }
-  .banner span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .banner button { min-height: 44px; min-width: 44px; background: #5a4220; color: #ffe9b8; border: 1px solid #b98b3a; border-radius: 4px; padding: 0.5rem 1rem; font: inherit; cursor: pointer; flex: none; }
-  .tap { cursor: pointer; }
-  .tap:hover { background: #2c2218; border-radius: 4px; }
-  .tap-off { opacity: 0.55; }
-  .badge { flex: none; margin-left: auto; padding: 0.05rem 0.35rem; border-radius: 3px; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; background: #2b241c; color: #9b8a6e; border: 1px solid #4a3a28; }
-  .muted { color: #8d7b60; }
-  .subhead { margin: 0.7rem 0 0.25rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: #8d7b60; }
-  ul.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
-  ul.list li { display: flex; align-items: center; gap: 0.4rem; font-size: 0.82rem; min-width: 0; }
-  ul.list li span { overflow-wrap: anywhere; }
-  img.icon { width: 28px; height: 28px; flex: none; object-fit: contain; image-rendering: pixelated; }
-  .slot { color: #8d7b60; font-size: 0.72rem; margin-left: auto; flex: none; }
-  .journal-entry { padding: 0.35rem 0; border-bottom: 1px solid #33281c; }
-  .journal-entry:last-child { border-bottom: 0; }
-  .journal-meta { font-size: 0.72rem; color: #8d7b60; }
-  .journal-text { white-space: pre-wrap; font-size: 0.85rem; overflow-wrap: anywhere; }
-</style>
-</head>
-<body>
-<header>
-  <h1>IWD2 COMPANION</h1>
-  <span id="where" class="muted">connecting...</span>
-  <span id="status">not connected</span>
-</header>
-<div id="error"></div>
-<div id="cmdmsg"></div>
-<div id="banner" class="banner" hidden>
-  <span id="banner-text"></span>
-  <button id="banner-cancel" type="button">Cancel</button>
-</div>
-<main id="app"></main>
-<script>
-(function () {
-  "use strict";
-  var token = new URLSearchParams(location.search).get("t") || "";
-  var app = document.getElementById("app");
-  var where = document.getElementById("where");
-  var status = document.getElementById("status");
-  var errorEl = document.getElementById("error");
-  var cmdEl = document.getElementById("cmdmsg");
-  var banner = document.getElementById("banner");
-  var bannerText = document.getElementById("banner-text");
-  var lastGood = 0;
-  var seq = 0;
-  var pollTimer = null;
-  var assets = {};
-  var fetching = {};
-  var lists = ["bard", "cleric", "druid", "paladin", "ranger", "sorcerer", "wizard", "domain"];
-
-  function sendCommand(cmd, args) {
-    if (!token) return;
-    seq += 1;
-    var body = JSON.stringify({ seq: seq, cmd: cmd, args: args || {} });
-    fetch("/api/command", {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", "X-Companion-Token": token },
-      body: body
-    })
-      .then(function (r) {
-        return r.json().then(function (b) { return { status: r.status, body: b }; });
-      })
-      .then(function (res) {
-        if (!res.body || !res.body.ok) {
-          cmdEl.textContent = "command: " + ((res.body && (res.body.message || res.body.code)) || ("HTTP " + res.status));
-          return;
-        }
-        cmdEl.textContent = "";
-        if (pollTimer) clearTimeout(pollTimer);
-        pollTimer = setTimeout(poll, 60);
-      })
-      .catch(function (e) {
-        cmdEl.textContent = "command: " + e.message;
-      });
-  }
-
-  document.getElementById("banner-cancel").addEventListener("click", function () {
-    sendCommand("target_cancel", {});
-  });
-
-  function refreshBanner(t) {
-    if (t && t.armed) {
-      banner.hidden = false;
-      var mode = t.state === 1 ? "ground point" : (t.state === 2 ? "target" : "aim");
-      bannerText.textContent = "Aim on TV: A casts, B cancels  -  " + (t.name || "ability") + " (" + mode + ")";
-    } else {
-      banner.hidden = true;
-      bannerText.textContent = "";
-    }
-  }
-
-  function makeTappable(li, enabled, args) {
-    if (!enabled) {
-      li.classList.add("tap-off");
-      li.title = "Targeting is not available";
-      return;
-    }
-    li.classList.add("tap");
-    li.title = "Aim on TV";
-    li.addEventListener("click", function () { sendCommand("target_arm", args); });
-  }
-
-  function el(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-
-  function addMeta(dl, label, value) {
-    dl.appendChild(el("dt", null, label));
-    dl.appendChild(el("dd", null, value));
-  }
-
-  // Decoded PNGs come from the game's own data through /api/asset; keep each
-  // blob for the page so a 500 ms snapshot poll never fetches it again.
-  function ensureAsset(name) {
-    if (!name || assets[name] !== undefined || fetching[name]) return;
-    fetching[name] = true;
-    fetch("/api/asset?t=" + encodeURIComponent(token) + "&name=" + encodeURIComponent(name), { cache: "no-store" })
-      .then(function (r) {
-        if (r.status === 404) {
-          assets[name] = null;
-          delete fetching[name];
-          return null;
-        }
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.blob().then(function (b) {
-          assets[name] = URL.createObjectURL(b);
-          delete fetching[name];
-        });
-      })
-      .catch(function () { delete fetching[name]; });
-  }
-
-  function assetIcon(name) {
-    ensureAsset(name);
-    var img = el("img", "icon");
-    img.alt = "";
-    if (assets[name]) img.src = assets[name];
-    return img;
-  }
-
-  function listSection(title, entries, renderEntry) {
-    var wrap = document.createElement("div");
-    wrap.appendChild(el("div", "subhead", title + " (" + entries.length + ")"));
-    var ul = el("ul", "list");
-    entries.forEach(function (entry) {
-      var li = el("li");
-      renderEntry(li, entry);
-      ul.appendChild(li);
-    });
-    wrap.appendChild(ul);
-    return wrap;
-  }
-
-  function render(s) {
-    where.textContent = (s.area || "no area") + "  " + s.screen + (s.world_active ? "" : " (menu)");
-    app.textContent = "";
-    var caps = s.capabilities || {};
-    var canTarget = !!(caps.targeting && s.world_active);
-    refreshBanner(s.targeting);
-
-    var party = el("section", "card wide");
-    party.appendChild(el("h2", null, "Party  -  gold " + s.gold));
-    var pt = el("table");
-    var head = el("tr");
-    ["Name", "HP", "Level", "XP", "Pos", "Facing"].forEach(function (h) {
-      head.appendChild(el("th", null, h));
-    });
-    pt.appendChild(head);
-    (s.party || []).forEach(function (m) {
-      var tr = el("tr");
-      var name = m.present ? (m.name || ("#" + m.id)) : ("#" + m.id + " (missing)");
-      tr.appendChild(el("td", null, name));
-      tr.appendChild(el("td", null, m.hp + " / " + m.max_hp));
-      tr.appendChild(el("td", null, String(m.level)));
-      tr.appendChild(el("td", null, String(m.xp)));
-      tr.appendChild(el("td", null, m.x + "," + m.y));
-      tr.appendChild(el("td", null, String(m.facing)));
-      pt.appendChild(tr);
-    });
-    party.appendChild(pt);
-    app.appendChild(party);
-
-    (s.party || []).forEach(function (m, memberIndex) {
-      var card = el("section", "card");
-      card.appendChild(el("h2", null, m.present ? (m.name || ("#" + m.id)) : ("#" + m.id)));
-      var pct = m.max_hp > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.max_hp))) : 0;
-      var bar = el("div", "bar" + (pct < 35 ? " hurt" : ""));
-      var fill = el("span");
-      fill.style.width = pct + "%";
-      bar.appendChild(fill);
-      card.appendChild(bar);
-      var dl = el("dl", "meta");
-      addMeta(dl, "HP", m.hp + " / " + m.max_hp);
-      addMeta(dl, "Position", m.x + ", " + m.y);
-      addMeta(dl, "Action", String(m.action));
-      addMeta(dl, "Modal", String(m.modal));
-      addMeta(dl, "Morale", String(m.morale));
-      addMeta(dl, "Gold", String(m.gold));
-      addMeta(dl, "XP / level", m.xp + " / " + m.level);
-      card.appendChild(dl);
-      if (m.inventory && m.inventory.length) {
-        card.appendChild(listSection("Inventory", m.inventory, function (li, item) {
-          if (item.icon) li.appendChild(assetIcon(item.icon));
-          li.appendChild(el("span", null, item.name || item.resref));
-          li.appendChild(el("span", "slot", "#" + item.slot));
-          makeTappable(li, canTarget, { member: memberIndex, kind: "item", slot: item.slot, resref: item.resref });
-        }));
-      }
-      if (m.spells && m.spells.length) {
-        card.appendChild(listSection("Spells", m.spells, function (li, spell) {
-          if (spell.icon) li.appendChild(assetIcon(spell.icon));
-          var label = (spell.name || spell.resref) + "  L" + (spell.level + 1) + " " + (lists[spell.list] || "spell");
-          if (spell.memorized || spell.castable) label += " " + spell.castable + "/" + spell.memorized;
-          li.appendChild(el("span", null, label));
-          if (spell.targeted === false) {
-            li.appendChild(el("span", "badge", "passive"));
-            li.classList.add("tap-off");
-            li.title = "Passive spell";
-          } else {
-            makeTappable(li, canTarget, { member: memberIndex, kind: "spell", list: spell.list, level: spell.level, resref: spell.resref });
-          }
-        }));
-      }
-      app.appendChild(card);
-    });
-
-    var journal = el("section", "card wide");
-    journal.appendChild(el("h2", null, "Journal (" + (s.journal || []).length + ")"));
-    if (!s.journal || !s.journal.length) {
-      journal.appendChild(el("div", "muted", "No journal entries."));
-    } else {
-      s.journal.forEach(function (entry) {
-        var row = el("div", "journal-entry");
-        row.appendChild(el("div", "journal-meta", "Chapter " + entry.chapter + "  -  type " + entry.type));
-        row.appendChild(el("div", "journal-text", entry.text || "(empty)"));
-        journal.appendChild(row);
-      });
-    }
-    app.appendChild(journal);
-
-    var enemies = el("section", "card wide");
-    enemies.appendChild(el("h2", null, "Enemies (" + (s.enemies || []).length + ")"));
-    var et = el("table");
-    var eh = el("tr");
-    ["Name", "HP", "Pos"].forEach(function (h) {
-      eh.appendChild(el("th", null, h));
-    });
-    et.appendChild(eh);
-    (s.enemies || []).forEach(function (e) {
-      var tr = el("tr");
-      tr.appendChild(el("td", null, e.name || ("#" + e.id)));
-      tr.appendChild(el("td", null, e.hp + " / " + e.max_hp));
-      tr.appendChild(el("td", null, e.x + "," + e.y));
-      et.appendChild(tr);
-    });
-    enemies.appendChild(et);
-    app.appendChild(enemies);
-  }
-
-  function poll() {
-    fetch("/api/snapshot?t=" + encodeURIComponent(token), { cache: "no-store" })
-      .then(function (r) {
-        if (!r.ok) return r.json().then(function (b) { throw new Error((b && b.error) || ("HTTP " + r.status)); });
-        return r.json();
-      })
-      .then(function (s) {
-        lastGood = Date.now();
-        errorEl.textContent = "";
-        status.textContent = "live";
-        render(s);
-      })
-      .catch(function (e) {
-        errorEl.textContent = "snapshot: " + e.message + (token ? "" : " (open this page with ?t=<token>)");
-        status.textContent = lastGood ? ("stale " + Math.round((Date.now() - lastGood) / 1000) + "s") : "not connected";
-      })
-      .then(function () {
-        if (pollTimer) clearTimeout(pollTimer);
-        pollTimer = setTimeout(poll, 500);
-      });
-  }
-  poll();
-})();
-</script>
-</body>
-</html>
-)HTML";
 
     // ---- Server thread ----------------------------------------------------
 
@@ -873,7 +578,7 @@ namespace {
                 };
                 response = HandleCommandHttpRequest(request, token, replay, submit);
             } else {
-                const AssetLookup assets = [&r](const std::string& name) { return ResolveAsset(r, name); };
+                const AssetLookup assets = [&r](const AssetRequest& asset) { return ResolveAsset(r, asset); };
                 response = HandleHttpRequest(request, token, snapshot, replay, assets);
             }
         }
@@ -1403,6 +1108,26 @@ std::string GenerateToken()
     return token;
 }
 
+std::string EffectsJson(const std::vector<Effect>& effects)
+{
+    std::string out = "[";
+    for (size_t i = 0; i < effects.size(); ++i) {
+        const Effect& e = effects[i];
+        out += std::string(i ? ", " : "") + "{\"icon\": " + JsonString(e.icon)
+            + ", \"name\": " + JsonString(e.name)
+            + ", \"frame\": " + Number(e.frame) + "}";
+    }
+    return out + "]";
+}
+
+std::string StringListJson(const std::vector<std::string>& values)
+{
+    std::string out = "[";
+    for (size_t i = 0; i < values.size(); ++i)
+        out += std::string(i ? ", " : "") + JsonString(values[i]);
+    return out + "]";
+}
+
 std::string ToJson(const Snapshot& snapshot)
 {
     std::string party = "[";
@@ -1417,6 +1142,17 @@ std::string ToJson(const Snapshot& snapshot)
             + ", \"facing\": " + Number(m.facing) + ", \"morale\": " + Number(m.morale)
             + ", \"xp\": " + Number(m.xp) + ", \"gold\": " + Number(m.gold)
             + ", \"level\": " + Number(m.level)
+            + ", \"portrait\": " + JsonString(m.portrait)
+            + ", \"class_name\": " + JsonString(m.className)
+            + ", \"race_name\": " + JsonString(m.raceName)
+            + ", \"ac\": " + Number(m.ac) + ", \"bab\": " + Number(m.bab)
+            + ", \"saves\": {\"fort\": " + Number(m.saveFort) + ", \"ref\": " + Number(m.saveRef)
+            + ", \"will\": " + Number(m.saveWill) + "}"
+            + ", \"abilities\": {\"str\": " + Number(m.abilities[0]) + ", \"dex\": " + Number(m.abilities[1])
+            + ", \"con\": " + Number(m.abilities[2]) + ", \"int\": " + Number(m.abilities[3])
+            + ", \"wis\": " + Number(m.abilities[4]) + ", \"cha\": " + Number(m.abilities[5]) + "}"
+            + ", \"encumbrance\": {\"weight\": " + Number(m.weight) + ", \"max\": " + Number(m.maxWeight) + "}"
+            + ", \"effects\": " + EffectsJson(m.effects)
             + ", \"skills\": " + List(m.skills)
             + ", \"inventory\": " + ItemsJson(m.inventory)
             + ", \"spells\": " + SpellsJson(m.spells) + "}";
@@ -1433,18 +1169,29 @@ std::string ToJson(const Snapshot& snapshot)
     enemies += "]";
     const std::string doors = DoorsJson(snapshot.doors);
     const bool liveWorld = !snapshot.replay && snapshot.worldActive;
+    const bool assetsHd = platform::ui_pack::Available();
     return "{\"replay\": " + std::string(snapshot.replay ? "true" : "false")
         + ", \"ready\": " + (snapshot.ready ? "true" : "false")
         + ", \"has_game\": " + (snapshot.hasGame ? "true" : "false")
         + ", \"screen\": " + JsonString(snapshot.screen)
         + ", \"world_active\": " + (Bool(snapshot.worldActive) ? std::string("true") : std::string("false"))
         + ", \"area\": " + JsonString(snapshot.area)
+        + ", \"area_name\": " + JsonString(snapshot.areaName)
         + ", \"explored\": " + Number(snapshot.exploredCount)
         + ", \"gold\": " + Number(snapshot.partyGold)
         + ", \"container\": " + Number(snapshot.container)
         + ", \"dialog_active\": " + Number(snapshot.dialogActive)
+        + ", \"paused\": " + (snapshot.paused ? "true" : "false")
+        + ", \"party_ai\": " + (snapshot.partyAi ? "true" : "false")
+        + ", \"chapter\": " + Number(snapshot.chapter)
+        + ", \"game_time\": {\"hour\": " + Number(snapshot.gameHour) + ", \"day\": " + Number(snapshot.gameDay)
+        + ", \"phase\": " + JsonString(snapshot.gamePhase)
+        + ", \"weather\": " + JsonString(snapshot.weather) + "}"
+        + ", \"map_size\": {\"w\": " + Number(snapshot.mapWidth) + ", \"h\": " + Number(snapshot.mapHeight) + "}"
+        + ", \"combat_log\": " + StringListJson(snapshot.combatLog)
         + ", \"targeting\": " + (liveWorld ? TargetingJson(snapshot.targeting) : std::string("null"))
-        + ", \"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []}"
+        + ", \"capabilities\": {\"targeting\": true, \"pad_udp\": true, \"writes\": []"
+        + ", \"assets_mos\": true, \"assets_map\": true, \"assets_hd\": " + (assetsHd ? "true" : "false") + "}"
         + ", \"party\": " + party
         + ", \"enemies\": " + enemies
         + ", \"doors\": " + doors
@@ -1551,6 +1298,100 @@ bool NormalizeAssetName(const std::string& raw, std::string* name)
     return true;
 }
 
+namespace {
+
+    bool ParseNonNegativeInt(const std::string& text, int* value)
+    {
+        if (text.empty() || text.size() > 9)
+            return false;
+        int parsed = 0;
+        for (const char c : text) {
+            if (c < '0' || c > '9')
+                return false;
+            parsed = parsed * 10 + (c - '0');
+        }
+        if (value)
+            *value = parsed;
+        return true;
+    }
+
+}
+
+bool ParseAssetRequest(const std::string& query, AssetRequest* request, std::string* error)
+{
+    const auto fail = [&](const char* message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (!request)
+        return false;
+    *request = AssetRequest();
+    if (error)
+        error->clear();
+    request->type = Lower(Trim(QueryParam(query, "type")));
+    if (request->type.empty())
+        request->type = "bam";
+    if (request->type != "bam" && request->type != "mos" && request->type != "bmp" && request->type != "map")
+        return fail("unknown asset type");
+    const std::string rawName = QueryParam(query, "name");
+    if (request->type == "map" && rawName.empty()) {
+        request->name.clear();
+    } else {
+        if (!NormalizeAssetName(rawName, &request->name))
+            return fail("bad asset name");
+    }
+    const std::string frame = Trim(QueryParam(query, "frame"));
+    if (!frame.empty()) {
+        if (!ParseNonNegativeInt(frame, &request->frame) || request->frame > 100000)
+            return fail("bad frame");
+    }
+    const std::string crop = QueryParam(query, "crop");
+    if (!crop.empty()) {
+        int parts[4] = {};
+        size_t pos = 0;
+        for (int i = 0; i < 4; ++i) {
+            const size_t comma = crop.find(',', pos);
+            if ((i < 3) != (comma != std::string::npos))
+                return fail("bad crop");
+            const std::string part = i < 3 ? crop.substr(pos, comma - pos) : crop.substr(pos);
+            if (!ParseNonNegativeInt(part, &parts[i]))
+                return fail("bad crop");
+            pos = comma == std::string::npos ? crop.size() : comma + 1;
+        }
+        if (parts[2] <= 0 || parts[3] <= 0)
+            return fail("bad crop");
+        request->hasCrop = true;
+        request->cropX = parts[0];
+        request->cropY = parts[1];
+        request->cropW = parts[2];
+        request->cropH = parts[3];
+    }
+    request->mask = Lower(Trim(QueryParam(query, "mask")));
+    if (!request->mask.empty() && request->mask != "oval" && request->mask != "circle")
+        return fail("bad mask");
+    return true;
+}
+
+std::string AssetCacheKey(const AssetRequest& request, bool hd)
+{
+    const std::string type = request.type.empty() ? std::string("bam") : request.type;
+    if (type == "bam" && request.frame == 0 && !request.hasCrop && request.mask.empty() && !hd)
+        return request.name;
+    std::string key = request.name.empty() ? std::string("MAP") : request.name;
+    key += "_" + type;
+    if (type == "bam" && request.frame != 0)
+        key += "_f" + std::to_string(request.frame);
+    if (request.hasCrop)
+        key += "_c" + std::to_string(request.cropX) + "-" + std::to_string(request.cropY) + "-"
+            + std::to_string(request.cropW) + "-" + std::to_string(request.cropH);
+    if (!request.mask.empty())
+        key += "_m" + request.mask;
+    if (hd)
+        key += "_hd";
+    return key;
+}
+
 std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly,
     const char* allow)
 {
@@ -1608,10 +1449,12 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
     if (request.path == "/api/asset") {
         if (replayActive)
             return BuildHttpResponse(503, "application/json", "{\"error\": \"replay active\"}", head);
-        std::string name;
-        if (!NormalizeAssetName(QueryParam(request.query, "name"), &name))
-            return BuildHttpResponse(400, "application/json", "{\"error\": \"bad asset name\"}", head);
-        const AssetResponse asset = assetLookup ? assetLookup(name) : AssetResponse();
+        AssetRequest assetRequest;
+        std::string parseError;
+        if (!ParseAssetRequest(request.query, &assetRequest, &parseError))
+            return BuildHttpResponse(400, "application/json",
+                "{\"error\": " + JsonString(parseError.empty() ? "bad asset request" : parseError) + "}", head);
+        const AssetResponse asset = assetLookup ? assetLookup(assetRequest) : AssetResponse();
         if (asset.status == 200)
             return BuildHttpResponse(200, "image/png", asset.png, head);
         const std::string error = asset.error.empty() ? "asset not found" : asset.error;
@@ -1620,8 +1463,6 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
     }
     return BuildHttpResponse(404, "application/json", "{\"error\": \"not found\"}", head);
 }
-
-const std::string& WebAppHtml() { return kWebApp; }
 
 // ---- Server lifecycle ------------------------------------------------------
 
@@ -1663,10 +1504,9 @@ void SetAssetDecoder(AssetDecoder decoder)
     R().assetDecoder = decoder;
 }
 
-bool DecodeAssetTest(const std::string& raw, std::vector<unsigned char>* png)
+bool DecodeAssetRequestTest(const AssetRequest& request, std::vector<unsigned char>* png)
 {
-    std::string name;
-    if (!png || !NormalizeAssetName(raw, &name))
+    if (!png)
         return false;
     AssetDecoder decoder = nullptr;
     {
@@ -1676,7 +1516,17 @@ bool DecodeAssetTest(const std::string& raw, std::vector<unsigned char>* png)
     if (!decoder)
         return false;
     png->clear();
-    return decoder(name, png) && !png->empty();
+    return decoder(request, png) && !png->empty();
+}
+
+bool DecodeAssetTest(const std::string& raw, std::vector<unsigned char>* png)
+{
+    std::string name;
+    if (!png || !NormalizeAssetName(raw, &name))
+        return false;
+    AssetRequest request;
+    request.name = name;
+    return DecodeAssetRequestTest(request, png);
 }
 
 void SetCacheDir(const std::string& dir)

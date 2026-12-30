@@ -94,6 +94,13 @@ struct JournalEntry {
     std::string text;
 };
 
+// One active portrait state icon (STATES2 frame, with its display name).
+struct Effect {
+    std::string icon = "STATES2";
+    std::string name;
+    int frame = 0; // absolute BAM frame index (equals the portrait icon number)
+};
+
 // One party member as the snapshot reports it. present is false while the
 // member's id does not resolve to a sprite; the numeric fields are then 0
 // and name is empty.
@@ -112,6 +119,21 @@ struct Member {
     uint32_t xp = 0;
     uint32_t gold = 0;
     int level = 0;
+    // P4a-UI additions: the party portrait resref (m_portraitLarge, else
+    // m_portraitSmall), readable class/race labels, combat stats, abilities,
+    // encumbrance and active portrait state icons.
+    std::string portrait;
+    std::string className;
+    std::string raceName;
+    int ac = 0;
+    int bab = 0;
+    int saveFort = 0;
+    int saveRef = 0;
+    int saveWill = 0;
+    int abilities[6] = {}; // str, dex, con, int, wis, cha
+    int weight = 0;
+    int maxWeight = 0;
+    std::vector<Effect> effects;
     int skills[64] = {};
     std::vector<Item> inventory;
     std::vector<Spell> spells;
@@ -167,8 +189,19 @@ struct Snapshot {
     std::string screen = "none";
     bool worldActive = false;
     std::string area;
+    std::string areaName;
     int64_t exploredCount = 0;
     uint32_t partyGold = 0;
+    bool paused = false;
+    bool partyAi = false;
+    int chapter = 0;
+    int gameHour = 0;
+    int gameDay = 0;
+    std::string gamePhase; // dawn, day, dusk or night
+    std::string weather; // clear, rain or snow
+    int mapWidth = 0;
+    int mapHeight = 0;
+    std::vector<std::string> combatLog; // last <= 16 lines of the world text display
     std::vector<Member> party;
     std::vector<Enemy> enemies;
     std::vector<Door> doors;
@@ -213,6 +246,33 @@ std::string BuildHttpResponse(int status, const char* contentType, const std::st
 // upper-cased (the engine's RESREF_SIZE). False for anything else.
 bool NormalizeAssetName(const std::string& raw, std::string* name);
 
+// One parsed GET /api/asset query (P4a-UI):
+//   type=bam (default) &frame=<n>         one BAM frame (HD .HDB preferred)
+//   type=mos &crop=x,y,w,h &mask=oval|circle  one MOS crop (1x coordinates;
+//                                              multiplied by 4 with the HD .HDM)
+//   type=bmp                              a portrait (HD 420x660 preferred)
+//   type=map                              the current area map + real fog of war
+// name is normalized upper-case except for type=map where it is optional (the
+// active area is used; the Web App passes the area code so cached maps stay
+// per-area). Pure.
+struct AssetRequest {
+    std::string name;
+    std::string type = "bam";
+    int frame = 0;
+    bool hasCrop = false;
+    int cropX = 0;
+    int cropY = 0;
+    int cropW = 0;
+    int cropH = 0;
+    std::string mask; // "", "oval" or "circle"
+};
+bool ParseAssetRequest(const std::string& query, AssetRequest* request, std::string* error);
+
+// The local cache key of an asset request, including type, frame, crop, mask
+// and the HD-pack flag so 1x and 4x caches never collide. The plain default
+// (type=bam, frame=0, no crop/mask, no HD) keeps the original <NAME> key.
+std::string AssetCacheKey(const AssetRequest& request, bool hd);
+
 // What the asset lookup answered. status is 200 with png set, or 404/503 with
 // error set (a JSON error message).
 struct AssetResponse {
@@ -220,11 +280,11 @@ struct AssetResponse {
     std::string png;
     std::string error;
 };
-using AssetLookup = std::function<AssetResponse(const std::string& name)>;
+using AssetLookup = std::function<AssetResponse(const AssetRequest& request)>;
 
 // The router: token check, GET/HEAD only, / (the Web App), /api/snapshot and
-// /api/asset?name=<resource> (GET/HEAD, token-checked, 503 during replay;
-// assetLookup may be empty, which answers 404). Pure.
+// /api/asset (GET/HEAD, token-checked, 503 during replay; assetLookup may be
+// empty, which answers 404). Pure.
 std::string HandleHttpRequest(const HttpRequest& request, const std::string& expectedToken,
     const std::string& snapshotJson, bool replayActive, const AssetLookup& assetLookup = AssetLookup());
 
@@ -301,10 +361,11 @@ const std::string& WebAppHtml();
 using SnapshotReader = void (*)(Snapshot* snapshot);
 void SetSnapshotReader(SnapshotReader reader);
 
-// The engine's asset renderer (src/CompanionAssets.cpp): decodes one BAM
-// resource from the player's own data through CVidCell's FX path and returns
-// PNG bytes. Called on the main thread by Pump, never on the server thread.
-using AssetDecoder = bool (*)(const std::string& name, std::vector<unsigned char>* png);
+// The engine's asset renderer (src/CompanionAssets.cpp): decodes one asset
+// request (BAM frame, MOS crop, BMP portrait or the area map with fog of war)
+// from the player's own data and returns PNG bytes. Called on the main thread
+// by Pump, never on the server thread.
+using AssetDecoder = bool (*)(const AssetRequest& request, std::vector<unsigned char>* png);
 void SetAssetDecoder(AssetDecoder decoder);
 
 // Tests only: fills snapshot from the engine's reader (when registered).
@@ -312,8 +373,10 @@ void SetAssetDecoder(AssetDecoder decoder);
 bool ReadSnapshotTest(Snapshot* snapshot);
 
 // Tests only: runs the registered asset decoder on the calling thread.
-// False when no decoder is registered or it cannot decode name.
+// False when no decoder is registered or it cannot decode name (a default BAM
+// name frame 0, as P4a's DecodeAssetTest always did).
 bool DecodeAssetTest(const std::string& name, std::vector<unsigned char>* png);
+bool DecodeAssetRequestTest(const AssetRequest& request, std::vector<unsigned char>* png);
 
 // Where decoded assets are cached (one PNG per resource, never inside the
 // repo or the game's data folder): $IWD2R_HOME/companion-cache when

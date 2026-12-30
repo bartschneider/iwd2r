@@ -1,39 +1,119 @@
 // The engine's asset side for the optional companion server
-// (platform/companion.h, issue #384 P3b). Nothing here is a recovered
-// function and nothing is written to the game: a resource name is decoded
-// from the player's own data with the engine's own CVidCell renderer, on the
-// FX surface path CUIControlButtonSpellbookSpell::Render uses
-// (CVidInf::FXPrep -> FXLock -> FXRender -> FXUnlock), and PNG-encoded into
-// memory. platform::companion caches the bytes under its local cache folder
-// and serves them from GET /api/asset?name=<resource>; no pack content is
-// committed or shipped.
+// (platform/companion.h, issue #384 P3b/P4a-UI). Nothing here is a recovered
+// function and nothing is written to the game: every picture is decoded from
+// the player's own data (and the HD pack's 4x overrides when installed) on
+// the main thread, PNG-encoded into memory and cached by platform::companion.
+// No game art is committed or shipped.
 //
-// Called on the main thread from platform::companion::Pump, never from the
-// server thread; the decoder never runs in the replay mode.
+// GET /api/asset?type=bam[&frame=n]  one BAM frame (CVidCell FX path, HD .HDB)
+// GET /api/asset?type=mos&crop=...   one MOS crop (CResMosaic, HD .HDM, mask)
+// GET /api/asset?type=bmp            a portrait (HD 420x660, else CResBitmap)
+// GET /api/asset?type=map            the active area map with real fog of war
 
 #include "mfc.h"
 
+#include "CBaldurChitin.h"
+#include "CBaldurEngine.h"
 #include "CChitin.h"
+#include "CGameArea.h"
+#include "CInfGame.h"
+#include "CInfinity.h"
+#include "CResBitmap.h"
+#include "CResCell.h"
+#include "CResMosaic.h"
+#include "CResWED.h"
+#include "CScreenWorld.h"
+#include "CVisibility.h"
+#include "CVidBitmap.h"
 #include "CVidCell.h"
 #include "CVidInf.h"
 #include "CVidMode.h"
+#include "CVidMosaic.h"
 #include "platform/companion.h"
 #include "platform/png.h"
+#include "platform/portraits.h"
+#include "platform/ui_pack.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
+
+#undef min
+#undef max
 
 namespace {
 
-// Draw one frame of a BAM (sequence 0, frame 0) on the current video mode's
-// FX surface and return it as ARGB pixels: the fill colour (the FX key) is
-// transparent. This is the non-3d CVidInf path, with a private 32-bit buffer
-// as a fallback if the FX surface is not available (headless tests or a
-// video mode still being created).
-bool RenderCellArgb(const std::string& name, std::vector<uint32_t>* argb, int* outWidth, int* outHeight)
+struct Image {
+    int width = 0;
+    int height = 0;
+    std::vector<uint32_t> argb;
+};
+
+bool EncodeImage(const Image& image, std::vector<unsigned char>* png)
 {
-    if (!argb || !outWidth || !outHeight || name.empty())
+    if (!png || image.width <= 0 || image.height <= 0
+        || image.argb.size() != static_cast<size_t>(image.width) * static_cast<size_t>(image.height))
+        return false;
+    png->clear();
+    return platform::EncodePngRgba(image.argb.data(), image.width, image.height, image.width * 4, png) && !png->empty();
+}
+
+// ---------------------------------------------------------------------------
+// BAM frames
+// ---------------------------------------------------------------------------
+
+bool SelectAbsoluteFrame(CVidCell& cell, int frameIndex)
+{
+    if (frameIndex < 0)
+        return false;
+    CResCell* res = cell.pRes;
+    if (!res)
+        return false;
+    if (!res->Demand())
+        return false;
+    bool found = false;
+    int sequence = 0;
+    int local = 0;
+    if (res->m_pFrameList && res->m_pSequences && res->m_pBamHeader) {
+        const int sequences = res->m_pBamHeader->nSequences;
+        for (int s = 0; s < sequences && !found; ++s) {
+            const SHORT frames = res->m_pSequences[s].nFrames;
+            const WORD start = res->m_pSequences[s].nStartingFrame;
+            for (int f = 0; f < frames; ++f) {
+                if (res->m_pFrameList[start + f] == frameIndex) {
+                    sequence = s;
+                    local = f;
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!found && res->m_pBamHeader && frameIndex < res->m_pBamHeader->nFrames) {
+        // A BAM whose frame list lacks it: render the absolute frame as
+        // sequence 0's frame if the sequence has it.
+        sequence = 0;
+        local = frameIndex;
+        found = true;
+    }
+    res->Release();
+    if (!found)
+        return false;
+    cell.SequenceSet(static_cast<SHORT>(sequence));
+    cell.FrameSet(static_cast<SHORT>(local));
+    return true;
+}
+
+// Draw one frame of a BAM (frameIndex into its frame table) on the current
+// video mode's FX surface and return it as ARGB pixels: the fill colour (the
+// FX key) is transparent. A private 32-bit buffer is the fallback when the FX
+// surface is not available (headless tests or a mode still being created).
+bool RenderCellArgb(const std::string& name, int frameIndex, Image* out)
+{
+    if (!out || name.empty())
         return false;
     CChitin* chitin = g_pChitin;
     if (!chitin)
@@ -47,6 +127,8 @@ bool RenderCellArgb(const std::string& name, std::vector<uint32_t>* argb, int* o
     CVidCell cell;
     cell.SetResRef(CResRef(name.c_str()), FALSE, TRUE, FALSE);
     if (cell.pRes == NULL)
+        return false;
+    if (!SelectAbsoluteFrame(cell, frameIndex))
         return false;
     CSize size;
     if (!cell.GetCurrentFrameSize(size, FALSE) || size.cx <= 0 || size.cy <= 0)
@@ -120,34 +202,423 @@ bool RenderCellArgb(const std::string& name, std::vector<uint32_t>* argb, int* o
     if (!rendered)
         return false;
 
-    argb->assign(pixels.size(), 0);
+    out->width = width;
+    out->height = height;
+    out->argb.assign(pixels.size(), 0);
     for (size_t i = 0; i < pixels.size(); ++i) {
         const uint32_t pixel = pixels[i] & 0xFFFFFFu;
         if (pixel == key)
             continue; // transparent
-        (*argb)[i] = 0xFF000000u | pixel;
+        out->argb[i] = 0xFF000000u | pixel;
     }
-    *outWidth = width;
-    *outHeight = height;
     return true;
 }
 
-bool DecodeAssetPng(const std::string& name, std::vector<unsigned char>* png)
+bool DecodeBamImage(const platform::companion::AssetRequest& request, Image* out)
+{
+    Image base;
+    if (!RenderCellArgb(request.name, request.frame, &base))
+        return false;
+    // HD pack's 4x frame, when installed and still the same piece (CRC).
+    if (platform::ui_pack::Available() && platform::ui_pack::Has(platform::ui_pack::Kind::Cell, request.name)) {
+        platform::ui_pack::Piece piece;
+        if (platform::ui_pack::Find(platform::ui_pack::Kind::Cell, request.name, request.frame, &piece)
+            && piece.width == base.width && piece.height == base.height
+            && piece.check == platform::ui_pack::Check(base.argb)) {
+            const auto picture = platform::ui_pack::Load(platform::ui_pack::Kind::Cell, request.name, request.frame);
+            if (picture && picture->pixels.size() == static_cast<size_t>(base.width) * base.height * 16) {
+                out->width = base.width * platform::ui_pack::kScale;
+                out->height = base.height * platform::ui_pack::kScale;
+                out->argb.assign(picture->pixels.begin(), picture->pixels.end());
+                return true;
+            }
+        }
+    }
+    *out = base;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// MOS panels (1x CResMosaic or 4x HD .HDM tiles)
+// ---------------------------------------------------------------------------
+
+struct MosaicImage {
+    Image image;
+    int baseWidth = 0;
+    int baseHeight = 0;
+    int scale = 1;
+};
+
+bool DecodeMosaicImage(const std::string& name, MosaicImage* out)
+{
+    if (!g_pChitin)
+        return false;
+    CVidMosaic mosaic;
+    mosaic.SetResRef(CResRef(name.c_str()), FALSE, TRUE);
+    CResMosaic* res = mosaic.pRes;
+    if (!res)
+        return false;
+    if (!res->Demand())
+        return false;
+    if (!res->m_pHeader || res->m_pHeader->nWidth == 0 || res->m_pHeader->nHeight == 0
+        || res->m_pHeader->nTileSize == 0 || res->m_pHeader->nXTiles == 0 || res->m_pHeader->nYTiles == 0) {
+        res->Release();
+        return false;
+    }
+    const int width = res->m_pHeader->nWidth;
+    const int height = res->m_pHeader->nHeight;
+    const int tileSize = res->m_pHeader->nTileSize;
+    const int across = res->m_pHeader->nXTiles;
+    const int down = res->m_pHeader->nYTiles;
+    if (width > 8192 || height > 8192 || across * down > 65536 || static_cast<long long>(width) * height > 64ll * 1024 * 1024) {
+        res->Release();
+        return false;
+    }
+    Image base;
+    base.width = width;
+    base.height = height;
+    base.argb.assign(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+    for (int ty = 0; ty < down; ++ty) {
+        for (int tx = 0; tx < across; ++tx) {
+            const int tile = ty * across + tx;
+            const int tileWidth = std::min(tileSize, width - tx * tileSize);
+            const int tileHeight = std::min(tileSize, height - ty * tileSize);
+            if (tileWidth <= 0 || tileHeight <= 0)
+                continue;
+            RGBQUAD* palette = res->GetTilePalette(static_cast<UINT>(tile));
+            BYTE* data = res->GetTileData(static_cast<UINT>(tile), FALSE);
+            if (!palette || !data)
+                continue;
+            for (int y = 0; y < tileHeight; ++y) {
+                uint32_t* dst = base.argb.data() + static_cast<size_t>(ty * tileSize + y) * static_cast<size_t>(width) + static_cast<size_t>(tx * tileSize);
+                const BYTE* src = data + static_cast<size_t>(y) * static_cast<size_t>(tileWidth);
+                for (int x = 0; x < tileWidth; ++x) {
+                    const RGBQUAD& c = palette[src[x]];
+                    const uint32_t rgb = static_cast<uint32_t>(c.rgbRed) << 16 | static_cast<uint32_t>(c.rgbGreen) << 8 | c.rgbBlue;
+                    dst[x] = rgb == 0x00FF00u ? 0u : 0xFF000000u | rgb;
+                }
+            }
+        }
+    }
+
+    bool hd = false;
+    Image fine;
+    if (platform::ui_pack::Available() && platform::ui_pack::Has(platform::ui_pack::Kind::Mosaic, name)) {
+        std::vector<std::shared_ptr<const platform::ui_pack::Picture>> pictures;
+        pictures.reserve(static_cast<size_t>(across) * static_cast<size_t>(down));
+        bool ok = true;
+        for (int tile = 0; tile < across * down && ok; ++tile) {
+            const int tx = tile % across;
+            const int ty = tile / across;
+            const int tileWidth = std::min(tileSize, width - tx * tileSize);
+            const int tileHeight = std::min(tileSize, height - ty * tileSize);
+            platform::ui_pack::Piece piece;
+            if (!platform::ui_pack::Find(platform::ui_pack::Kind::Mosaic, name, tile, &piece)
+                || piece.width != tileWidth || piece.height != tileHeight) {
+                ok = false;
+                break;
+            }
+            std::vector<uint32_t> tilePixels(static_cast<size_t>(tileWidth) * static_cast<size_t>(tileHeight));
+            for (int y = 0; y < tileHeight; ++y) {
+                const uint32_t* src = base.argb.data() + static_cast<size_t>(ty * tileSize + y) * static_cast<size_t>(width) + static_cast<size_t>(tx * tileSize);
+                std::copy_n(src, tileWidth, tilePixels.data() + static_cast<size_t>(y) * static_cast<size_t>(tileWidth));
+            }
+            if (platform::ui_pack::Check(tilePixels) != piece.check) {
+                ok = false;
+                break;
+            }
+            auto picture = platform::ui_pack::Load(platform::ui_pack::Kind::Mosaic, name, tile);
+            if (!picture || picture->pixels.size() != static_cast<size_t>(tileWidth) * tileHeight * 16) {
+                ok = false;
+                break;
+            }
+            pictures.push_back(std::move(picture));
+        }
+        if (ok) {
+            const int k = platform::ui_pack::kScale;
+            fine.width = width * k;
+            fine.height = height * k;
+            fine.argb.assign(static_cast<size_t>(fine.width) * static_cast<size_t>(fine.height), 0);
+            for (int tile = 0; tile < across * down; ++tile) {
+                const auto& picture = pictures[static_cast<size_t>(tile)];
+                const int tx = tile % across;
+                const int ty = tile / across;
+                const int pieceWidth = picture->width * k;
+                const int pieceHeight = picture->height * k;
+                for (int y = 0; y < pieceHeight; ++y) {
+                    uint32_t* dst = fine.argb.data() + static_cast<size_t>(ty * tileSize * k + y) * static_cast<size_t>(fine.width) + static_cast<size_t>(tx * tileSize * k);
+                    const uint32_t* src = picture->pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(pieceWidth);
+                    std::copy_n(src, pieceWidth, dst);
+                }
+            }
+            hd = true;
+        }
+    }
+    res->Release();
+
+    out->baseWidth = width;
+    out->baseHeight = height;
+    if (hd) {
+        out->image = std::move(fine);
+        out->scale = platform::ui_pack::kScale;
+    } else {
+        out->image = std::move(base);
+        out->scale = 1;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Portraits (BMP)
+// ---------------------------------------------------------------------------
+
+bool DecodePortraitImage(const std::string& name, Image* out)
+{
+    std::vector<std::string> candidates;
+    const bool hasSuffix = name.size() >= 2 && name[name.size() - 2] == '_'
+        && (name.back() == 'L' || name.back() == 'S');
+    if (hasSuffix) {
+        candidates.push_back(name);
+    } else {
+        if (name.size() + 2 <= 8)
+            candidates.push_back(name + "_L");
+        candidates.push_back(name);
+        if (name.size() + 2 <= 8)
+            candidates.push_back(name + "_S");
+    }
+    if (platform::portraits::Available()) {
+        for (const std::string& candidate : candidates) {
+            if (!platform::portraits::Has(candidate))
+                continue;
+            std::vector<uint32_t> xrgb;
+            if (!platform::portraits::Read(candidate, &xrgb))
+                continue;
+            const bool small = platform::portraits::Small(candidate);
+            const int width = small ? platform::portraits::kSmall.width : platform::portraits::kLarge.width;
+            const int height = small ? platform::portraits::kSmall.height : platform::portraits::kLarge.height;
+            if (xrgb.size() != static_cast<size_t>(width) * height)
+                continue;
+            out->width = width;
+            out->height = height;
+            out->argb.resize(xrgb.size());
+            for (size_t i = 0; i < xrgb.size(); ++i)
+                out->argb[i] = 0xFF000000u | (xrgb[i] & 0xFFFFFFu);
+            return true;
+        }
+    }
+    if (!g_pChitin)
+        return false;
+    for (const std::string& candidate : candidates) {
+        if (candidate.empty() || candidate.size() > 8)
+            continue;
+        CVidBitmap bitmap;
+        bitmap.SetResRef(CResRef(candidate.c_str()), FALSE, TRUE);
+        CResBitmap* res = bitmap.pRes;
+        if (!res)
+            continue;
+        if (!res->Demand())
+            continue;
+        CSize size;
+        bitmap.GetImageDimensions(size, TRUE);
+        bool ok = size.cx > 0 && size.cy > 0 && size.cx <= 8192 && size.cy <= 8192;
+        std::vector<uint32_t> pixels;
+        if (ok) {
+            pixels.resize(static_cast<size_t>(size.cx) * static_cast<size_t>(size.cy));
+            for (int y = 0; y < size.cy && ok; ++y) {
+                for (int x = 0; x < size.cx; ++x) {
+                    RGBQUAD color;
+                    if (!bitmap.GetPixelColor(color, x, y, TRUE)) {
+                        ok = false;
+                        break;
+                    }
+                    pixels[static_cast<size_t>(y) * static_cast<size_t>(size.cx) + static_cast<size_t>(x)] = 0xFF000000u
+                        | static_cast<uint32_t>(color.rgbRed) << 16 | static_cast<uint32_t>(color.rgbGreen) << 8 | color.rgbBlue;
+                }
+            }
+        }
+        res->Release();
+        if (!ok)
+            continue;
+        out->width = size.cx;
+        out->height = size.cy;
+        out->argb = std::move(pixels);
+        return true;
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Cropping and alpha masks
+// ---------------------------------------------------------------------------
+
+bool CropImage(const Image& source, int x, int y, int width, int height, Image* out)
+{
+    if (width <= 0 || height <= 0 || x >= source.width || y >= source.height)
+        return false;
+    width = std::min(width, source.width - x);
+    height = std::min(height, source.height - y);
+    if (width <= 0 || height <= 0)
+        return false;
+    out->width = width;
+    out->height = height;
+    out->argb.resize(static_cast<size_t>(width) * static_cast<size_t>(height));
+    for (int row = 0; row < height; ++row) {
+        const uint32_t* src = source.argb.data() + static_cast<size_t>(y + row) * static_cast<size_t>(source.width) + static_cast<size_t>(x);
+        std::copy_n(src, width, out->argb.data() + static_cast<size_t>(row) * static_cast<size_t>(width));
+    }
+    return true;
+}
+
+void ApplyMask(Image* image, const std::string& mask)
+{
+    if (!image || mask.empty() || image->width <= 0 || image->height <= 0)
+        return;
+    const double cx = image->width * 0.5;
+    const double cy = image->height * 0.5;
+    const double rx = (mask == "circle" ? std::min(image->width, image->height) : image->width) * 0.5;
+    const double ry = (mask == "circle" ? std::min(image->width, image->height) : image->height) * 0.5;
+    if (rx <= 0 || ry <= 0)
+        return;
+    const double minR = std::min(rx, ry);
+    for (int y = 0; y < image->height; ++y) {
+        for (int x = 0; x < image->width; ++x) {
+            const double dx = (x + 0.5 - cx) / rx;
+            const double dy = (y + 0.5 - cy) / ry;
+            const double norm = std::sqrt(dx * dx + dy * dy);
+            // Signed distance to the ellipse boundary, roughly in pixels.
+            const double distance = (1.0 - norm) * minR;
+            const double coverage = std::clamp(distance + 0.5, 0.0, 1.0);
+            uint32_t& pixel = image->argb[static_cast<size_t>(y) * static_cast<size_t>(image->width) + static_cast<size_t>(x)];
+            const uint32_t alpha = static_cast<uint32_t>(std::lround(((pixel >> 24) & 0xFF) * coverage));
+            pixel = alpha == 0 ? 0u : (pixel & 0x00FFFFFFu) | alpha << 24;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Area map + real Fog of War
+// ---------------------------------------------------------------------------
+
+bool DecodeMapImage(Image* out)
+{
+    if (!g_pBaldurChitin || !g_pChitin)
+        return false;
+    CBaldurChitin* chitin = g_pBaldurChitin;
+    CBaldurEngine* world = chitin->m_pEngineWorld;
+    if (!world || chitin->GetActiveEngine() != world)
+        return false;
+    CInfGame* game = chitin->m_pObjectGame;
+    if (!game || game->m_visibleArea >= CINFGAME_MAX_AREAS)
+        return false;
+    CGameArea* area = game->m_gameAreas[game->m_visibleArea];
+    if (!area)
+        return false;
+
+    CResRef mapRef = area->m_pResWED ? area->m_pResWED->GetResRef() : area->m_resRef;
+    const CString refText = mapRef.GetResRefStr();
+    std::string mapName(static_cast<const char*>(refText));
+    if ((area->m_header.m_areaType & 0x40) != 0 && !mapName.empty() && mapName.back() == 'N')
+        mapName.pop_back();
+    if (mapName.empty())
+        return false;
+
+    MosaicImage mosaic;
+    if (!DecodeMosaicImage(mapName, &mosaic))
+        return false;
+
+    CVisibilityMap& visibility = area->m_visibility;
+    if (!visibility.m_pMap || visibility.m_nWidth <= 0 || visibility.m_nHeight <= 0)
+        return false;
+
+    const int baseW = mosaic.baseWidth;
+    const int baseH = mosaic.baseHeight;
+    std::vector<unsigned char> black(static_cast<size_t>(baseW) * static_cast<size_t>(baseH), 1);
+    {
+        CSingleLock mapLock(&visibility.m_critSect, TRUE);
+        for (int y = 0; y < baseH; ++y) {
+            for (int x = 0; x < baseW; ++x) {
+                const int tileX = x / 4;
+                const int tileY = y / 4;
+                if (tileX >= visibility.m_nWidth || tileY >= visibility.m_nHeight)
+                    continue; // outside the explored map: black
+                const LONG tile = static_cast<LONG>(tileY) * visibility.m_nWidth + tileX;
+                int code = visibility.GetSubTileCode(tile) & 0xF;
+                if (code == 15 && visibility.IsTileExplored(tile))
+                    code = 0;
+                const int row = y % 4;
+                const int col = x % 4;
+                bool isBlack = false;
+                switch (code) {
+                case 7:
+                    isBlack = col <= row;
+                    break;
+                case 11:
+                    isBlack = row + col < 4;
+                    break;
+                case 13:
+                    isBlack = col >= row;
+                    break;
+                case 14:
+                    isBlack = row + col > 3;
+                    break;
+                case 15:
+                    isBlack = true;
+                    break;
+                default:
+                    break;
+                }
+                black[static_cast<size_t>(y) * static_cast<size_t>(baseW) + static_cast<size_t>(x)] = isBlack ? 1 : 0;
+            }
+        }
+    }
+    const int scale = mosaic.scale > 0 ? mosaic.scale : 1;
+    for (int y = 0; y < mosaic.image.height; ++y) {
+        const int by = y / scale;
+        if (by >= baseH)
+            continue;
+        for (int x = 0; x < mosaic.image.width; ++x) {
+            const int bx = x / scale;
+            if (bx >= baseW)
+                continue;
+            if (black[static_cast<size_t>(by) * static_cast<size_t>(baseW) + static_cast<size_t>(bx)])
+                mosaic.image.argb[static_cast<size_t>(y) * static_cast<size_t>(mosaic.image.width) + static_cast<size_t>(x)] = 0xFF030103u;
+        }
+    }
+    *out = std::move(mosaic.image);
+    return true;
+}
+
+bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector<unsigned char>* png)
 {
     if (!png)
         return false;
-    std::string normalized;
-    if (!platform::companion::NormalizeAssetName(name, &normalized))
-        return false;
-    std::vector<uint32_t> argb;
-    int width = 0;
-    int height = 0;
-    if (!RenderCellArgb(normalized, &argb, &width, &height))
-        return false;
-    png->clear();
-    return platform::EncodePngRgba(argb.data(), width, height, width * 4, png) && !png->empty();
+    Image image;
+    if (request.type == "mos") {
+        MosaicImage mosaic;
+        if (!DecodeMosaicImage(request.name, &mosaic))
+            return false;
+        image = mosaic.image;
+        if (request.hasCrop) {
+            Image cropped;
+            const int k = mosaic.scale;
+            if (!CropImage(image, request.cropX * k, request.cropY * k, request.cropW * k, request.cropH * k, &cropped))
+                return false;
+            image = std::move(cropped);
+        }
+        ApplyMask(&image, request.mask);
+    } else if (request.type == "bmp") {
+        if (!DecodePortraitImage(request.name, &image))
+            return false;
+    } else if (request.type == "map") {
+        if (!DecodeMapImage(&image))
+            return false;
+    } else {
+        if (!DecodeBamImage(request, &image))
+            return false;
+    }
+    return EncodeImage(image, png);
 }
 
-const bool g_assetDecoderRegistered = (platform::companion::SetAssetDecoder(&DecodeAssetPng), true);
+const bool g_assetDecoderRegistered = (platform::companion::SetAssetDecoder(&DecodeRequest), true);
 
 } // namespace
