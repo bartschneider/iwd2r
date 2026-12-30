@@ -1375,10 +1375,14 @@ bool ParseAssetRequest(const std::string& query, AssetRequest* request, std::str
 
 std::string AssetCacheKey(const AssetRequest& request, bool hd)
 {
+    // Encoder version prefix: bump whenever the encoded PNG bytes for the same
+    // request change, so stale companion-cache files on disk are never served.
+    // v2: RGBA scanlines written in R, G, B, A order (v1 wrote A, R, G, B).
+    const std::string version = "v2_";
     const std::string type = request.type.empty() ? std::string("bam") : request.type;
     if (type == "bam" && request.frame == 0 && !request.hasCrop && request.mask.empty() && !hd)
-        return request.name;
-    std::string key = request.name.empty() ? std::string("MAP") : request.name;
+        return version + request.name;
+    std::string key = version + (request.name.empty() ? std::string("MAP") : request.name);
     key += "_" + type;
     if (type == "bam" && request.frame != 0)
         key += "_f" + std::to_string(request.frame);

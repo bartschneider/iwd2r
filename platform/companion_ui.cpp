@@ -122,7 +122,9 @@ body.shot #deviceScaler{border-radius:0}
 .m-info{flex:1;min-width:0;padding-left:4px;display:flex;flex-direction:column;gap:2px}
 .m-name{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:15.5px;line-height:1.05;color:#f8ebca;text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .member.active .m-name{color:#ffe6a8}
-.m-cls{font-size:10px;letter-spacing:.05em;color:#d8ccae;text-transform:uppercase;white-space:nowrap}
+.m-cls{display:flex;align-items:baseline;gap:4px;min-width:0;font-size:10px;letter-spacing:.05em;color:#d8ccae;text-transform:uppercase;white-space:nowrap}
+.m-cls-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m-cls-lvl{flex:0 0 auto;flex-shrink:0;color:#e6d7ae}
 .m-hptxt{margin-top:auto;width:100%;text-align:right;font-size:13.5px;font-weight:700;color:#f2f7e8;letter-spacing:.01em;text-shadow:0 1px 2px #000}
 .m-hptxt small{font-weight:600;color:#d8ccae;font-size:10.5px}
 .m-hpbar2{position:relative;width:100%;height:9px;border-radius:2px;background:#070706;border:1px solid #6a5a3d;overflow:hidden;box-shadow:inset 0 2px 3px rgba(0,0,0,.9),0 1px 0 rgba(255,230,170,.1)}
@@ -141,8 +143,8 @@ body.shot #deviceScaler{border-radius:0}
   display:flex;align-items:center;gap:14px;padding:0 10px;border-radius:3px;
   background-image:linear-gradient(rgba(24,21,15,.82),rgba(9,8,6,.92)),var(--img_stone_slab);background-size:auto,980px 93px;
   border:2px solid #d9b25f;box-shadow:inset 0 2px 0 rgba(255,235,180,.28),inset 0 -2px 4px rgba(0,0,0,.8),inset 0 0 0 1px #2a2214,0 0 22px rgba(230,184,92,.42),0 10px 28px rgba(0,0,0,.8);
-  opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
-.target-banner.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+  opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s,transform .18s,visibility .18s}
+.target-banner.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,0)}
 .tb-ic{width:46px;height:46px;border-radius:2px;border:2px solid #c9a55a;box-shadow:0 0 10px rgba(230,184,92,.5),inset 0 0 0 1px #2a2214;object-fit:cover;flex:none}
 .tb-text{display:flex;flex-direction:column;line-height:1.1;min-width:0}
 .tb-kicker{font-size:9.5px;letter-spacing:.18em;color:#e9c36a;text-transform:uppercase}
@@ -649,7 +651,7 @@ body.shot #deviceScaler{border-radius:0}
 
 /* ---------- MENU ---------- */
 .menu-wrap{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:14px;
-  background-image:linear-gradient(rgba(8,7,6,.62),rgba(7,6,5,.78)),var(--img_stoneopt_panel);background-size:auto,cover;background-position:center}
+  background-image:linear-gradient(rgba(8,7,6,.95),rgba(7,6,5,.97)),var(--img_stoneopt_panel);background-size:auto,cover;background-position:center}
 .menu-tablet{position:relative;width:1640px;height:818px;border-style:solid;border-width:48px 109px 49px 121px;border-image:var(--img_frame_map) 8.013% 12.111% 8.18% 13.444% stretch;
   background-image:linear-gradient(rgba(20,18,14,.78),rgba(10,9,7,.86)),var(--img_stoneopt_slab);background-size:auto,cover;background-position:center;box-shadow:0 18px 50px rgba(0,0,0,.85)}
 .menu-in{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px}
@@ -665,8 +667,8 @@ body.shot #deviceScaler{border-radius:0}
 )HTML" + R"HTML(.field-val{flex:1;height:42px;border-radius:3px;border:1px solid #6b5a36;background:rgba(8,7,5,.85);display:flex;align-items:center;padding:0 12px;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:19px;color:#f8ebca;letter-spacing:.03em;box-shadow:inset 0 2px 5px #000}
 .field-val.right{justify-content:space-between}
 .tel-row{display:flex;gap:8px;flex-wrap:wrap}
-.tel-badge{flex:1;min-width:150px;padding:8px 12px;border-radius:3px;border:1px solid rgba(150,128,84,.55);background:linear-gradient(180deg,rgba(30,26,18,.72),rgba(11,10,8,.82));display:flex;flex-direction:column;gap:3px;box-shadow:inset 0 1px 0 rgba(255,230,170,.1)}
-.tel-badge .tb-v{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:19px;color:#f8ebca;display:flex;align-items:center;gap:7px}
+.tel-badge{flex:1 1 150px;min-width:0;overflow:hidden;padding:8px 12px;border-radius:3px;border:1px solid rgba(150,128,84,.55);background:linear-gradient(180deg,rgba(30,26,18,.72),rgba(11,10,8,.82));display:flex;flex-direction:column;gap:3px;box-shadow:inset 0 1px 0 rgba(255,230,170,.1)}
+.tel-badge .tb-v{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:17px;line-height:1.22;color:#f8ebca;display:flex;align-items:center;gap:7px;overflow:hidden;min-width:0;flex-wrap:wrap}
 .tel-badge .tb-v img{width:16px;height:16px}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;box-shadow:0 0 7px currentColor;background:currentColor}
 .dot.g{color:#63d26b}.dot.a{color:#e2b65c}.dot.r{color:#e05a44}
@@ -724,6 +726,30 @@ function fmtNum(n) { return Number(n || 0).toLocaleString("en-US"); }
 function fmtMod(score) {
   var mod = Math.floor(((Number(score) || 10) - 10) / 2);
   return (mod >= 0 ? "+" : "") + mod;
+}
+function fmtSigned(n) { n = Number(n) || 0; return (n >= 0 ? "+" : "") + n; }
+function plural(n, one, many) { n = Number(n) || 0; return n + " " + (n === 1 ? one : (many || (one + "s"))); }
+var CLASS_NAMES = {
+  CLERIC_ILMATER: "Cleric of Ilmater", CLERIC_LATHANDER: "Cleric of Lathander", CLERIC_SELUNE: "Cleric of Selûne",
+  CLERIC_HELM: "Cleric of Helm", CLERIC_OGHMA: "Cleric of Oghma", CLERIC_TEMPUS: "Cleric of Tempus",
+  CLERIC_BANE: "Cleric of Bane", CLERIC_MASK: "Cleric of Mask", CLERIC_TALOS: "Cleric of Talos",
+  MONK_OLD_ORDER: "Monk of the Old Order", MONK_BROKEN_ONES: "Monk of the Broken Ones", MONK_DARK_MOON: "Monk of the Dark Moon",
+  PALADIN_ILMATER: "Paladin of Ilmater", PALADIN_HELM: "Paladin of Helm", PALADIN_MYSTRA: "Paladin of Mystra",
+  WIZARD_ABJURER: "Abjurer", WIZARD_CONJURER: "Conjurer", WIZARD_DIVINER: "Diviner", WIZARD_ENCHANTER: "Enchanter",
+  WIZARD_EVOKER: "Evoker", WIZARD_ILLUSIONIST: "Illusionist", WIZARD_NECROMANCER: "Necromancer", WIZARD_TRANSMUTER: "Transmuter"
+};
+var RACE_NAMES = {
+  ELF_DROW: "Drow", ELF_WILD: "Wild Elf", DWARF_GOLD: "Gold Dwarf", DWARF_GRAY: "Gray Dwarf",
+  HALFLING_STRONGHEART: "Strongheart Halfling", HALFLING_GHOSTWISE: "Ghostwise Halfling", GNOME_DEEP: "Deep Gnome",
+  HUMAN_AASIMAR: "Aasimar", HUMAN_TIEFLING: "Tiefling", HALF_ORC: "Half-Orc", HALF_ELF: "Half-Elf"
+};
+function humanizeEnum(value, table) {
+  var raw = String(value === undefined || value === null ? "" : value).trim();
+  if (!raw) return "";
+  if (table && table[raw]) return table[raw];
+  return raw.split("_").filter(function (p) { return p.length > 0; }).map(function (p) {
+    return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+  }).join(" ");
 }
 function haptic(kind) {
   try { if (window.Iwd2Shell && typeof window.Iwd2Shell.haptic === "function") window.Iwd2Shell.haptic(kind); } catch (e) {}
@@ -900,7 +926,8 @@ function normMember(raw, idx) {
     idx: idx, id: m.id, present: present,
     name: present ? (m.name || ("#" + m.id)) : ("#" + m.id + " (missing)"),
     full: present ? (m.name || ("#" + m.id)) : "Missing member",
-    cls: m.class_name || "Adventurer", race: m.race_name || "—",
+    cls: m.class_name ? humanizeEnum(m.class_name, CLASS_NAMES) : "Adventurer",
+    race: m.race_name ? humanizeEnum(m.race_name, RACE_NAMES) : "—",
     lvl: m.level || 0, hp: m.hp || 0, max: m.max_hp || 0, max_hp: m.max_hp || 0,
     xp: m.xp || 0, gold: m.gold || 0, ac: m.ac || 0, bab: m.bab || 0,
     saves: { fort: sv.fort || 0, ref: sv.ref || 0, will: sv.will || 0 },
@@ -1015,8 +1042,8 @@ function hpBar(m) {
   var pct = m.max > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.max))) : 0;
   return '<div class="m-hpbar2"><span class="m-hpfill ' + hpClass(m) + '" style="width:' + pct + '%"></span></div>';
 }
-function memberCard(m, i) {
-  var act = S.active === i;
+function memberCard(m, i, active) {
+  var act = active === undefined ? S.active === i : !!active;
   var statusIcons = (m.effects || []).slice(0, 4).map(function (e) {
     return '<span class="stat-bezel">' + imgTag(effectUrl(e), "") + '</span>';
   }).join("");
@@ -1024,16 +1051,16 @@ function memberCard(m, i) {
   return '<button class="member' + (act ? " active" : "") + '" data-act="member" data-idx="' + i + '" title="Inspect ' + esc(m.full) + '">'
     + '<div class="m-frame">' + imgTag(A.portrait_bay_cell, "mfr") + portrait + '</div>'
     + '<div class="m-info"><div class="m-name">' + esc(m.name) + '</div>'
-    + '<div class="m-cls">' + esc(m.cls) + ' · Lv ' + m.lvl + '</div>'
+    + '<div class="m-cls"><span class="m-cls-name">' + esc(m.cls) + '</span><span class="m-cls-lvl">LV ' + m.lvl + '</span></div>'
     + '<div class="m-hptxt num">' + m.hp + ' / ' + m.max + ' <small>HP</small></div>'
     + hpBar(m) + '<div class="m-status">' + statusIcons + '</div></div></button>';
 }
-function stripHTML() {
+function stripHTML(activeIdx) {
   var s = SNAPSHOT || {};
   var gt = s.game_time || {};
   var explored = exploredPct();
   var sub = esc(areaName()) + (s.area ? " · " + esc(s.area) : "") + " · " + esc(String(gt.phase || "").toUpperCase()) + (explored !== null ? " · " + explored + "% EXPLORED" : "");
-  return '<div class="strip">' + D.party.map(memberCard).join("")
+  return '<div class="strip">' + D.party.map(function (m, i) { return memberCard(m, i, activeIdx === undefined ? S.active === i : activeIdx === i); }).join("")
     + '<div class="strip-right"><div class="strip-plaque plaque"><div class="sp1">ICEWIND DALE II</div><div class="sp2">' + sub + '</div><span class="sp-gem" title="Connection healthy"></span></div></div></div>';
 }
 function exploredPct() {
@@ -1056,19 +1083,44 @@ function targetingLive() {
   if (S.armed) return S.armed;
   return null;
 }
-function bannerHTML() {
+function updateBanner() {
+  var tb = document.getElementById("tbanner");
+  if (!tb) return;
   var a = targetingLive();
-  if (!a) return '<div class="target-banner" id="tbanner"></div>';
+  if (!a) {
+    if (last.banner !== "") {
+      tb.classList.remove("show");
+      tb.setAttribute("aria-hidden", "true");
+      last.banner = "";
+    }
+    return;
+  }
   var iconUrl = a.resref ? bamUrl(a.resref, 0) : (a.iconName ? bamUrl(a.iconName, a.iconFrame || 0) : "");
-  return '<div class="target-banner show" id="tbanner">'
-    + (iconUrl ? imgTag(iconUrl, "tb-ic") : "")
-    + '<div class="tb-text"><div class="tb-kicker">Targeting armed · ' + esc(a.kind || "Spell") + '</div><div class="tb-name">' + esc(a.name || "Ability") + '</div><div class="tb-sub">' + esc(a.sub || "") + '</div></div>'
-    + '<div class="tb-aim">Aim on TV — <span class="pad">A</span> Cast · <span class="pad">B</span> Cancel</div>'
-    + '<button class="btn btn-med" data-act="cancel-arm">Cancel</button></div>';
+  var key = [a.kind || "Spell", a.name || "Ability", a.sub || "", iconUrl].join("|");
+  if (key === last.banner) return;
+  last.banner = key;
+  var ic = document.getElementById("tbIcon");
+  if (ic) {
+    if (iconUrl) {
+      ic.style.display = "";
+      if (ic.getAttribute("src") !== iconUrl) ic.setAttribute("src", iconUrl);
+    } else {
+      ic.style.display = "none";
+      ic.removeAttribute("src");
+    }
+  }
+  var kicker = document.getElementById("tbKicker");
+  var name = document.getElementById("tbName");
+  var sub = document.getElementById("tbSub");
+  if (kicker) kicker.textContent = "Targeting armed · " + (a.kind || "Spell");
+  if (name) name.textContent = a.name || "Ability";
+  if (sub) sub.textContent = a.sub || "";
+  tb.classList.add("show");
+  tb.removeAttribute("aria-hidden");
 }
 function dockHTML() {
 )HTML" + R"HTML(  var items = [["map", "Map", "nav_map"], ["party", "Party", "nav_party"], ["gear", "Gear", "nav_gear"], ["spells", "Spells", "nav_spells"], ["tactics", "Tactics", "nav_tactics"], ["journal", "Journal", "nav_journal"], ["menu", "Menu", "nav_menu"]];
-  return '<nav class="dock">' + items.map(function (it) {
+  return '<nav class="dock" id="dock">' + items.map(function (it) {
     return '<button class="dock-btn' + (S.view === it[0] ? " active" : "") + '" data-act="nav" data-view="' + it[0] + '">'
       + '<span class="dock-socket">' + imgTag(A[it[2]], "") + '</span><span class="dock-label">' + it[1] + '</span></button>';
   }).join("") + '</nav>';
@@ -1117,7 +1169,7 @@ function mapHTML() {
   var tokenHtml = D.party.map(mapTokenHTML).join("");
   var enemyHtml = D.enemies.map(mapEnemyHTML).join("");
   var calloutTitle = areaName();
-  var calloutDesc = D.party.length + " party · " + D.enemies.length + " hostiles · " + D.doors.length + " doors · " + D.containers.length + " containers";
+  var calloutDesc = D.party.length + " party · " + plural(D.enemies.length, "hostile") + " · " + plural(D.doors.length, "door") + " · " + plural(D.containers.length, "container");
   var calloutKicker = "Area Overview";
   if (S.mapSel && S.mapSel.indexOf("enemy:") === 0) {
     var e = D.enemies[Number(S.mapSel.split(":")[1])];
@@ -1150,17 +1202,22 @@ function mapHTML() {
       quickInner += '<div class="mq-head"><span class="mq-name">' + esc(m.full) + '<small>' + esc(m.cls) + ' ' + m.lvl + '</small></span><span class="tiny">No castable spells</span></div>';
     }
   }
-  quickInner += '<div class="mq-head"><span class="tiny">Quick Items</span><span class="tiny">' + m.effects.length + ' active effects</span></div>'
+  quickInner += '<div class="mq-head"><span class="tiny">Quick Items</span><span class="tiny">' + plural(m.effects.length, "active effect") + '</span></div>'
     + '<div class="qi-row">' + quickItemsHTML(m) + '</div>';
+
+  var hour = gt.hour !== undefined ? Number(gt.hour) + ":00" : "";
+  var weather = gt.weather ? String(gt.weather) : "Clear";
+  weather = weather.charAt(0).toUpperCase() + weather.slice(1);
+  var timeLine = "Day " + (gt.day || 0) + (hour ? " · " + hour : "") + " · " + weather;
 
   return '<div class="content"><div class="map-grid">'
     + '<div class="map-left">'
-    + '<div class="map-title plaque p-jrnl"><div class="mt1">' + esc(areaName()) + '</div><div class="mt2">Area ' + esc(mapA || "—") + ' · Chapter ' + (s.chapter === undefined ? "—" : s.chapter) + '</div></div>'
+    + '<div class="map-title plaque p-jrnl"><div class="mt1">' + esc(areaName()) + '</div><div class="mt2">Area ' + esc(mapA || "—") + ' · ' + esc(s.chapter === undefined ? "—" : chapterLabel(s.chapter)) + '</div></div>'
     + '<div class="map-info slate brass">'
     + '<div><div class="info-k">Chapter</div><div class="info-v">' + (s.chapter === undefined ? "—" : esc(chapterLabel(s.chapter))) + (s.paused ? ' <small>· Paused</small>' : ' <small>· Live</small>') + '</div></div>'
     + '<div><div class="info-k">Explored</div><div class="info-v num">' + (explored === null ? "—" : explored + "%") + ' <small>of ' + esc(mapA || "—") + '</small></div><div class="exp-bar"><div class="exp-fill" style="width:' + (explored === null ? 0 : explored) + '%"></div></div></div>'
     + '<div><div class="info-k">Gold</div><div class="gold-box"><div class="gv num">' + fmtNum(s.gold || 0) + ' GP</div></div></div>'
-    + '<div><div class="info-k">Time &amp; Weather</div><div class="info-v">' + esc(String(gt.phase || "—")) + ' · Day ' + (gt.day || 0) + ' <br><small>' + (gt.hour !== undefined ? gt.hour + ":00" : "") + ' · ' + esc(String(gt.weather || "clear")) + '</small></div></div>'
+    + '<div><div class="info-k">Time &amp; Weather</div><div class="info-v">' + esc(timeLine) + '</div></div>'
     + '</div>'
     + '<div class="map-cmds">'
     + '<button class="cmd-btn' + (s.paused ? " paused" : "") + '" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-orb">' + imgTag(A.pause_sage_orb, "") + '</span><span class="cmd-txt"><span class="cmd-l">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="cmd-s">' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></button>'
@@ -1214,13 +1271,13 @@ function ledgerHTML(m) {
   }
   var ab = m.abilities;
   return '<h3>Combat Summary</h3>'
-    + '<div class="led-row"><span class="lk">Base attack bonus (BAB)</span><span class="lv num">+' + m.bab + '</span></div>'
+    + '<div class="led-row"><span class="lk">Base attack bonus (BAB)</span><span class="lv num">' + fmtSigned(m.bab) + '</span></div>'
     + '<div class="led-row"><span class="lk">Armor Class</span><span class="lv num">' + m.ac + '</span></div>'
     + '<div class="led-total"><span>Hit Points</span><span class="num">' + m.hp + ' / ' + m.max + '</span></div>'
     + '<h3 style="margin-top:12px">Saving Throws</h3>'
-    + '<div class="led-row"><span class="lk">Fortitude</span><span class="lv num">+' + m.saves.fort + '</span></div>'
-    + '<div class="led-row"><span class="lk">Reflex</span><span class="lv num">+' + m.saves.ref + '</span></div>'
-    + '<div class="led-row"><span class="lk">Will</span><span class="lv num">+' + m.saves.will + '</span></div>'
+    + '<div class="led-row"><span class="lk">Fortitude</span><span class="lv num">' + fmtSigned(m.saves.fort) + '</span></div>'
+    + '<div class="led-row"><span class="lk">Reflex</span><span class="lv num">' + fmtSigned(m.saves.ref) + '</span></div>'
+    + '<div class="led-row"><span class="lk">Will</span><span class="lv num">' + fmtSigned(m.saves.will) + '</span></div>'
     + '<h3 style="margin-top:12px">Abilities</h3>'
     + '<div class="led-row"><span class="lk">Strength</span><span class="lv num">' + ab.STR.s + ' (' + ab.STR.m + ')</span></div>'
     + '<div class="led-row"><span class="lk">Dexterity</span><span class="lv num">' + ab.DEX.s + ' (' + ab.DEX.m + ')</span></div>'
@@ -1252,7 +1309,7 @@ function partyHTML() {
     + '<div class="id-card"><div class="ik">Race</div><div class="iv">' + esc(m.race) + '</div></div>'
     + '<div class="id-card"><div class="ik">Class &amp; Level</div><div class="iv">' + esc(m.cls) + ' ' + m.lvl + '</div></div>'
     + '<div class="id-card"><div class="ik">Armor Class</div><div class="iv num">' + m.ac + '</div></div>'
-    + '<div class="id-card"><div class="ik">Base Attack</div><div class="iv num">+' + m.bab + '</div></div>'
+    + '<div class="id-card"><div class="ik">Base Attack</div><div class="iv num">' + fmtSigned(m.bab) + '</div></div>'
     + '<div class="id-card"><div class="ik">Encumbrance</div><div class="iv num">' + m.encumbrance.weight + ' / ' + m.encumbrance.max + ' lb</div></div>'
     + '<div class="id-card"><div class="ik">Gold</div><div class="iv num">' + fmtNum(SNAPSHOT && SNAPSHOT.gold || 0) + ' GP</div></div>'
     + '</div>'
@@ -1261,24 +1318,15 @@ function partyHTML() {
     + '</div></div>'
     + '<div class="party-bottom">'
     + '<div class="sum-card slate brass"><div class="sv num">' + m.ac + '</div><div class="sk">Armor Class</div><div class="ss">' + esc(m.cls) + '</div></div>'
-    + '<div class="sum-card slate brass"><div class="sv num">+' + m.bab + '</div><div class="sk">BAB</div><div class="ss">Level ' + m.lvl + '</div></div>'
-    + '<div class="sum-card slate brass"><div class="sv num">+' + m.saves.fort + '</div><div class="sk">Fortitude</div><div class="ss">Con ' + ab.CON.m + '</div></div>'
-    + '<div class="sum-card slate brass"><div class="sv num">+' + m.saves.ref + '</div><div class="sk">Reflex</div><div class="ss">Dex ' + ab.DEX.m + '</div></div>'
-    + '<div class="sum-card slate brass"><div class="sv num">+' + m.saves.will + '</div><div class="sk">Will</div><div class="ss">Wis ' + ab.WIS.m + '</div></div>'
+    + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.bab) + '</div><div class="sk">BAB</div><div class="ss">Level ' + m.lvl + '</div></div>'
+    + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.saves.fort) + '</div><div class="sk">Fortitude</div><div class="ss">Con ' + ab.CON.m + '</div></div>'
+    + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.saves.ref) + '</div><div class="sk">Reflex</div><div class="ss">Dex ' + ab.DEX.m + '</div></div>'
+    + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.saves.will) + '</div><div class="sk">Will</div><div class="ss">Wis ' + ab.WIS.m + '</div></div>'
     + '</div>'
     + '</div>'
     + '<div class="party-mid">'
     + '<div class="ability-head plaque"><span class="ct">Ability Scores</span><span class="cs">' + esc(m.race) + ' ' + esc(m.cls) + '</span></div>'
     + '<div class="stat-grid">' + abilRows + '</div>'
-    + '<div class="combat-card slate brass"><div class="col-head"><span class="ct">Combat</span><span class="cs">' + esc(m.full) + '</span></div>'
-    + '<div class="combat-grid" style="grid-template-columns:repeat(3,1fr)">'
-    + '<div class="combat-item"><span class="ck">Base Attack</span><span class="cv num">+' + m.bab + '</span></div>'
-    + '<div class="combat-item"><span class="ck">Armor Class</span><span class="cv num">' + m.ac + '</span></div>'
-    + '<div class="combat-item"><span class="ck">Fortitude</span><span class="cv num">+' + m.saves.fort + '</span></div>'
-    + '<div class="combat-item"><span class="ck">Reflex</span><span class="cv num">+' + m.saves.ref + '</span></div>'
-    + '<div class="combat-item"><span class="ck">Will</span><span class="cv num">+' + m.saves.will + '</span></div>'
-    + '<div class="combat-item"><span class="ck">Encumbrance</span><span class="cv num" style="font-size:17px">' + m.encumbrance.weight + ' / ' + m.encumbrance.max + ' lb</span></div>'
-    + '</div></div>'
     + '</div>'
     + '<div class="party-right">'
     + '<div class="subtabs">' + tabs.map(function (t) {
@@ -1371,7 +1419,7 @@ function gearHTML() {
     + '<div class="gold-box"><div class="gv num">' + fmtNum(s.gold || 0) + ' GP</div></div></div>'
     + '</div>'
     + '<div class="gear-mid">'
-    + '<div class="backpack-head plaque p-jrnl"><span class="gt">Backpack</span><span class="gs">' + bag.length + ' items · ' + backup.length + ' in pack</span></div>'
+    + '<div class="backpack-head plaque p-jrnl"><span class="gt">Backpack</span><span class="gs">' + plural(bag.length, "item") + ' · ' + backup.length + ' in pack</span></div>'
     + '<div class="filter-row">' + chips + '</div>'
     + '<div class="backpack-grid slate brass">' + cells.join("") + '</div>'
     + '</div>'
@@ -1541,16 +1589,16 @@ function tacticsHTML() {
   }).join("") || '<div class="ll"><span class="turn num">›</span><span class="sys">No combat log lines yet.</span></div>';
   return '<div class="content"><div class="tactics-grid">'
     + '<div class="tac-left">'
-    + '<div class="tac-head plaque p-jrnl"><span class="tt">Nearby Enemies</span><span class="ts">' + D.enemies.length + ' hostiles · explored tiles</span></div>'
+    + '<div class="tac-head plaque p-jrnl"><span class="tt">Nearby Enemies</span><span class="ts">' + plural(D.enemies.length, "hostile") + ' · explored tiles</span></div>'
     + '<div class="enemy-list" style="overflow-y:auto;max-height:430px">' + enemies + '</div>'
-    + '<div class="tac-subhead"><span class="tt">Doors &amp; Interactables</span><span class="cs tiny">' + D.doors.length + ' doors · ' + D.containers.length + ' containers</span></div>'
+    + '<div class="tac-subhead"><span class="tt">Doors &amp; Interactables</span><span class="cs tiny">' + plural(D.doors.length, "door") + ' · ' + plural(D.containers.length, "container") + '</span></div>'
     + '<div class="interact-row" style="height:auto;min-height:252px;max-height:262px;overflow-y:auto">' + inter + '</div>'
     + '</div>'
     + '<div class="tac-right">'
     + '<div class="deck-head plaque p-jrnl"><span class="dh-t">' + esc(m.full) + ' — Actions</span><span class="dh-s">' + esc(m.cls) + ' ' + m.lvl + (s.paused ? ' · PAUSED' : ' · LIVE') + '</span></div>'
     + '<div class="action-deck">' + deck + '</div>'
     + '<div class="log-wrap"><div class="log-well slate brass">'
-    + '<div class="log-head"><span>Combat Log</span><span>' + log.length + ' entries</span></div>'
+    + '<div class="log-head"><span>Combat Log</span><span>' + plural(log.length, "entry", "entries") + '</span></div>'
     + '<div class="log-lines" data-keep="log" id="logLines">' + logLines + '</div></div>'
     + '<button class="sage-panel' + (s.paused ? " paused" : "") + '" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-socket">' + imgTag(A.pause_sage_orb, "") + '</span><span class="sage-txt"><span class="st-main">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="st-sub"><span class="dot"></span>' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></button>'
     + '</div>'
@@ -1615,7 +1663,7 @@ function journalHTML() {
     + '<div class="jf-rivet tl"></div><div class="jf-rivet tr"></div><div class="jf-rivet bl"></div><div class="jf-rivet br"></div>'
     + '<div class="journal-inner">'
     + '<div class="jhead">'
-    + '<div class="jtitle plaque p-jrnl"><div class="jt1">Journal</div><div class="jt2">' + entries.length + ' entries · ' + esc(areaName()) + '</div></div>'
+    + '<div class="jtitle plaque p-jrnl"><div class="jt1">Journal</div><div class="jt2">' + plural(entries.length, "entry", "entries") + ' · ' + esc(areaName()) + '</div></div>'
     + '<div class="jtabs">' + tabs + '</div>'
     + '<div class="jsearch-wrap"><input class="jsearch" id="jsearchLive" type="text" placeholder="Search journal…" value="' + esc(S.journalSearch || "") + '"></div>'
     + '</div>'
@@ -1627,29 +1675,60 @@ function journalHTML() {
 }
 
 // ---- MENU ----
-function padStatusText() {
+function parsePadStatus(raw) {
+  var value = raw;
+  for (var i = 0; i < 4 && typeof value === "string"; i++) {
+    var text = value.trim();
+    if (!text) return null;
+    try { value = JSON.parse(text); } catch (e) { return null; }
+  }
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function padStatusInfo() {
+  var shell = !!(window.Iwd2Shell);
+  if (!shell) return { connected: false, dot: "a", text: "No Android shell (desktop browser)" };
+  var raw = null;
   try {
-    if (window.Iwd2Shell && typeof window.Iwd2Shell.getPadStatus === "function") {
-      var p = window.Iwd2Shell.getPadStatus();
-      S.padStatus = p || null;
-      if (!p) return "Shell bridge present · no pad status yet";
-      var hz = p.hz || p.rate || p.udp_hz || p.packets_hz;
-      var loss = p.loss !== undefined ? p.loss : (p.loss_pct !== undefined ? p.loss_pct : p.packet_loss);
-      if (typeof hz === "number") return hz.toFixed(1) + " Hz" + (loss !== undefined ? " · " + loss + "% loss" : "");
-      if (p.connected === false) return "Pad disconnected";
-      return JSON.stringify(p).slice(0, 48);
-    }
-  } catch (e) {}
-  return "No Android shell (desktop browser)";
+    if (typeof window.Iwd2Shell.getPadStatus === "function") raw = window.Iwd2Shell.getPadStatus();
+  } catch (e) { raw = null; }
+  var p = parsePadStatus(raw);
+  S.padStatus = p;
+  if (!p) {
+    if (raw === null || raw === undefined || raw === "") return { connected: false, dot: "a", text: "Shell ready · no pad status yet" };
+    var plain = String(raw).replace(/^"+|"+$/g, "").replace(/\s+/g, " ").trim();
+    return { connected: false, dot: "a", text: plain ? plain.slice(0, 40) : "Pad status unavailable" };
+  }
+  var connected = p.connected !== undefined ? !!p.connected
+    : (p.state !== undefined ? String(p.state).toUpperCase() === "CONNECTED" : true);
+  var hzRaw = p.hz !== undefined ? p.hz : (p.rate !== undefined ? p.rate : (p.udp_hz !== undefined ? p.udp_hz : (p.packets_hz !== undefined ? p.packets_hz : (p.packet_rate !== undefined ? p.packet_rate : 60))));
+  var hz = Number(hzRaw);
+  if (!isFinite(hz) || hz <= 0) hz = 60;
+  var pktsRaw = p.packets !== undefined ? p.packets
+    : (p.pkts !== undefined ? p.pkts
+    : (p.tx !== undefined ? p.tx
+    : (p.tx_packets !== undefined ? p.tx_packets
+    : (p.txPackets !== undefined ? p.txPackets
+    : (p.tx_pkts !== undefined ? p.tx_pkts
+    : (p.packet_count !== undefined ? p.packet_count
+    : (p.packetCount !== undefined ? p.packetCount
+    : (p.frames !== undefined ? p.frames : 0))))))));
+  var pkts = Number(pktsRaw);
+  if (!isFinite(pkts) || pkts < 0) pkts = 0;
+  var hzText = (Math.round(hz * 10) / 10) + " Hz";
+  var text = (connected ? "CONNECTED" : "DISCONNECTED") + " · " + hzText + " · " + Math.round(pkts) + " pkts";
+  return { connected: connected, dot: connected ? "g" : "r", text: text, hz: hz, pkts: pkts };
 }
 function menuHTML() {
   var s = SNAPSHOT || {};
   var c = caps();
   var shell = !!(window.Iwd2Shell);
+  var pad = padStatusInfo();
   var target = targetingLive();
   var pairToken = TOKEN ? TOKEN.slice(0, 4) + "…" + TOKEN.slice(-4) : "(missing ?t=)";
   var host = location.host || "127.0.0.1";
   var hd = c.assets_hd ? "4× HD pack loaded" : "1× game art (no HD pack)";
+  var screenLabel = s.screen || (s.world_active ? "world" : "menu");
+  var screenValue = screenLabel + (s.area ? " · " + s.area : "");
   return '<div class="content"><div class="menu-wrap"><div class="menu-tablet"><div class="menu-in">'
     + '<div class="menu-head plaque p-jrnl"><span class="mh1">Connection &amp; Handheld Settings</span><span class="mh2">Odin 3 Portal · 1920×1080 · Companion live</span></div>'
     + '<div class="menu-cols">'
@@ -1657,11 +1736,11 @@ function menuHTML() {
     + '<div class="mcard"><h4>Game Host</h4>'
     + '<div class="field-row"><span class="field-lbl">Host</span><div class="field-val">' + esc(host) + '</div></div>'
     + '<div class="field-row"><span class="field-lbl">Pairing Token</span><div class="field-val right"><span>' + esc(pairToken) + '</span><span class="chip gold">' + (S.lastError ? "Reconnecting" : "Paired") + '</span></div></div>'
-)HTML" + R"HTML(    + '<div class="field-row"><span class="field-lbl">Screen</span><div class="field-val">' + esc(s.screen || "—") + ' · ' + (s.world_active ? "world" : "menu") + (s.area ? " · " + esc(s.area) : "") + '</div></div>'
+)HTML" + R"HTML(    + '<div class="field-row"><span class="field-lbl">Screen</span><div class="field-val">' + esc(screenValue) + '</div></div>'
     + '</div>'
     + '<div class="mcard"><h4>Live Telemetry</h4><div class="tel-row">'
     + '<div class="tel-badge"><div class="tb-k">Snapshot HTTP</div><div class="tb-v num"><span class="dot ' + (S.lastError ? "r" : "g") + '"></span> /api/snapshot · 4 Hz' + (S.lastError ? " · " + esc(S.lastError) : " · live") + '</div></div>'
-    + '<div class="tel-badge"><div class="tb-k">Pad UDP · 60 Hz</div><div class="tb-v num"><span class="dot ' + (shell ? "g" : "a") + '"></span> ' + esc(padStatusText()) + '</div></div>'
+    + '<div class="tel-badge"><div class="tb-k">Pad UDP · 60 Hz</div><div class="tb-v num"><span class="dot ' + pad.dot + '"></span> ' + esc(pad.text) + '</div></div>'
     + '<div class="tel-badge"><div class="tb-k">Targeting Handoff</div><div class="tb-v num"><span class="dot ' + (target ? "a" : "g") + '"></span> ' + (target ? "Armed · " + esc(target.name) : "Idle · ready") + '</div></div>'
     + '</div></div>'
     + '<div class="mcard"><h4>Capabilities</h4>'
@@ -1699,38 +1778,81 @@ function menuHTML() {
 }
 
 // ---- ASSEMBLY ----
-function screenHTML() {
-  var view = S.view;
-  var nostrip = view === "journal" || view === "menu";
-  var inner = "";
-  if (view === "map") inner = mapHTML();
-  else if (view === "party") inner = partyHTML();
-  else if (view === "gear") inner = gearHTML();
-  else if (view === "spells") inner = spellsHTML();
-  else if (view === "tactics") inner = tacticsHTML();
-  else if (view === "journal") inner = journalHTML();
-  else inner = menuHTML();
-  var armed = !!targetingLive();
-  var conn = S.lastError && S.lastGood ? "Reconnecting… stale " + Math.round((Date.now() - S.lastGood) / 1000) + "s · " + S.lastError : (S.lastError ? "Not connected · " + S.lastError : "");
-  return '<div class="screen v-' + view + (nostrip ? " nostrip" : "") + (armed ? " armed" : "") + '">'
-    + (nostrip ? "" : stripHTML())
-    + inner
+var last = { screenClass: null, stripBase: null, stripActive: null, main: null, banner: null, conn: null, toast: null };
+
+function mountShell(host) {
+  host.innerHTML = '<div class="screen" id="screen">'
+    + '<div id="stripHost"></div>'
+    + '<div id="mainHost"></div>'
     + dockHTML()
-    + bannerHTML()
-    + (conn ? '<div class="conn-err">' + esc(conn) + '</div>' : "")
-    + (S.toast ? '<div class="toast shot-toast">' + esc(S.toast) + '</div>' : "")
+    + '<div class="target-banner" id="tbanner" aria-hidden="true">'
+    + '<img class="tb-ic" id="tbIcon" alt="">'
+    + '<div class="tb-text"><div class="tb-kicker" id="tbKicker"></div><div class="tb-name" id="tbName"></div><div class="tb-sub" id="tbSub"></div></div>'
+    + '<div class="tb-aim">Aim on TV — <span class="pad">A</span> Cast · <span class="pad">B</span> Cancel</div>'
+    + '<button class="btn btn-med" data-act="cancel-arm">Cancel</button></div>'
+    + '<div id="connHost"></div>'
+    + '<div id="toastHost"></div>'
     + '</div>';
+  last.screenClass = null;
+  last.stripBase = null;
+  last.stripActive = null;
+  last.main = null;
+  last.banner = null;
+  last.conn = null;
+  last.toast = null;
 }
-function render() {
-  var host = document.getElementById("liveHost");
-  if (!host) return;
+
+function updateStrip(nostrip) {
+  var stripHost = document.getElementById("stripHost");
+  if (!stripHost) return;
+  if (nostrip) {
+    if (last.stripBase !== "__hidden") { stripHost.innerHTML = ""; last.stripBase = "__hidden"; last.stripActive = null; }
+    return;
+  }
+  var base = stripHTML(-1);
+  if (base !== last.stripBase) {
+    stripHost.innerHTML = stripHTML(S.active);
+    last.stripBase = base;
+    last.stripActive = S.active;
+  } else if (last.stripActive !== S.active) {
+    stripHost.querySelectorAll(".member").forEach(function (el) {
+      el.classList.toggle("active", Number(el.getAttribute("data-idx")) === S.active);
+    });
+    last.stripActive = S.active;
+  }
+}
+
+function updateDock(view) {
+  var dock = document.getElementById("dock");
+  if (!dock) return;
+  dock.querySelectorAll(".dock-btn").forEach(function (btn) {
+    btn.classList.toggle("active", btn.getAttribute("data-view") === view);
+  });
+}
+
+function viewInnerHTML(view) {
+  if (view === "map") return mapHTML();
+  if (view === "party") return partyHTML();
+  if (view === "gear") return gearHTML();
+  if (view === "spells") return spellsHTML();
+  if (view === "tactics") return tacticsHTML();
+  if (view === "journal") return journalHTML();
+  return menuHTML();
+}
+
+function updateMain(view) {
+  var mainHost = document.getElementById("mainHost");
+  if (!mainHost) return;
+  var html = viewInnerHTML(view);
+  if (html === last.main) return;
+  last.main = html;
   var scrolls = {};
-  host.querySelectorAll("[data-keep]").forEach(function (el) { scrolls[el.getAttribute("data-keep")] = el.scrollTop; });
+  mainHost.querySelectorAll("[data-keep]").forEach(function (el) { scrolls[el.getAttribute("data-keep")] = el.scrollTop; });
   var focusId = document.activeElement && document.activeElement.id;
   var focusSel = null;
   try { focusSel = document.activeElement && document.activeElement.selectionStart; } catch (e) {}
-  host.innerHTML = screenHTML();
-  host.querySelectorAll("[data-keep]").forEach(function (el) {
+  mainHost.innerHTML = html;
+  mainHost.querySelectorAll("[data-keep]").forEach(function (el) {
     var key = el.getAttribute("data-keep");
     if (key === "log") el.scrollTop = el.scrollHeight;
     else if (scrolls[key] !== undefined) el.scrollTop = scrolls[key];
@@ -1739,6 +1861,43 @@ function render() {
     var el = document.getElementById(focusId);
     if (el) { el.focus(); try { if (focusSel !== null && el.setSelectionRange) el.setSelectionRange(focusSel, focusSel); } catch (e) {} }
   }
+}
+
+function updateConn() {
+  var connHost = document.getElementById("connHost");
+  if (!connHost) return;
+  var conn = S.lastError && S.lastGood ? "Reconnecting… stale " + Math.round((Date.now() - S.lastGood) / 1000) + "s · " + S.lastError : (S.lastError ? "Not connected · " + S.lastError : "");
+  if (conn === last.conn) return;
+  last.conn = conn;
+  connHost.innerHTML = conn ? '<div class="conn-err">' + esc(conn) + '</div>' : "";
+}
+
+function updateToast() {
+  var toastHost = document.getElementById("toastHost");
+  if (!toastHost) return;
+  var value = S.toast || "";
+  if (value === last.toast) return;
+  last.toast = value;
+  toastHost.innerHTML = value ? '<div class="toast shot-toast">' + esc(value) + '</div>' : "";
+}
+
+function render() {
+  var host = document.getElementById("liveHost");
+  if (!host) return;
+  if (!document.getElementById("screen")) mountShell(host);
+  var screen = document.getElementById("screen");
+  if (!screen) return;
+  var view = S.view;
+  var nostrip = view === "journal" || view === "menu";
+  var armed = !!targetingLive();
+  var cls = "screen v-" + view + (nostrip ? " nostrip" : "") + (armed ? " armed" : "");
+  if (cls !== last.screenClass) { screen.className = cls; last.screenClass = cls; }
+  updateStrip(nostrip);
+  updateDock(view);
+  updateMain(view);
+  updateBanner();
+  updateConn();
+  updateToast();
   fit();
 }
 function fit() {

@@ -115,6 +115,14 @@ bool IsPartyMember(CInfGame* game, LONG id)
     return false;
 }
 
+// A hostile sprite: EA at or past EA_EVILCUTOFF, the same test the engine's
+// visibility/group code uses (CGameSprite::AIUpdate, CAIObjectType::IsEnemyOf).
+// Neutral commoners and friendly NPCs are not enemies.
+bool IsHostileSprite(const CGameSprite* sprite)
+{
+    return sprite && sprite->m_typeAI.m_nEnemyAlly >= CAIObjectType::EA_EVILCUTOFF;
+}
+
 // The active engine named by the m_pEngine* member it equals, in the state
 // dump's names (src/StateDumpSources.cpp).
 const char* ScreenName(CBaldurChitin* chitin)
@@ -398,12 +406,12 @@ void ReadParty(CInfGame* game, Snapshot* out)
             int step = 0;
             rule.sub_546B60(sprite, baseAttack, attacks, step, TRUE);
             member.bab = baseAttack;
-            member.saveFort = rule.GetSavingThrow(sprite->m_startTypeAI, sprite->m_derivedStats,
-                sprite->m_baseStats.m_CONBase, CRuleTables::FORTITUDE);
-            member.saveRef = rule.GetSavingThrow(sprite->m_startTypeAI, sprite->m_derivedStats,
-                sprite->m_baseStats.m_DEXBase, CRuleTables::REFLEX);
-            member.saveWill = rule.GetSavingThrow(sprite->m_startTypeAI, sprite->m_derivedStats,
-                sprite->m_baseStats.m_WISBase, CRuleTables::WILL);
+            // The character sheet (CScreenCharacter::UpdateSavingThrows) shows
+            // the derived totals: base save plus ability modifier (and any
+            // effect/feat adjustments), not the class-table base alone.
+            member.saveFort = sprite->m_derivedStats.m_nSaveVSFortitude;
+            member.saveRef = sprite->m_derivedStats.m_nSaveVSReflex;
+            member.saveWill = sprite->m_derivedStats.m_nSaveVSWill;
             member.abilities[0] = sprite->m_derivedStats.m_nSTR;
             member.abilities[1] = sprite->m_derivedStats.m_nDEX;
             member.abilities[2] = sprite->m_derivedStats.m_nCON;
@@ -530,6 +538,8 @@ void ReadArea(CInfGame* game, bool worldActive, Snapshot* out)
                 const CGameSprite* sprite = static_cast<const CGameSprite*>(object);
                 if (sprite->m_baseStats.m_hitPoints <= 0 || !sprite->m_canBeSeen)
                     continue;
+                if (!IsHostileSprite(sprite))
+                    continue;
                 const int32_t spriteId = static_cast<int32_t>(id);
                 if (!seen.insert(spriteId).second)
                     continue;
@@ -569,6 +579,8 @@ void ReadArea(CInfGame* game, bool worldActive, Snapshot* out)
                     continue;
                 const CGameSprite* sprite = static_cast<const CGameSprite*>(object);
                 if (sprite->m_baseStats.m_hitPoints <= 0 || !sprite->m_canBeSeen)
+                    continue;
+                if (!IsHostileSprite(sprite))
                     continue;
                 const int32_t spriteId = static_cast<int32_t>(id);
                 if (!seen.insert(spriteId).second)

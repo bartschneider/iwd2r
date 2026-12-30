@@ -886,7 +886,7 @@ TEST_CASE("companion: /api/asset serves cached PNGs with the token", "[companion
     const std::string dir = UniqueTempDir("cache");
     std::filesystem::create_directories(dir);
     const uint32_t pixels[4] = { 0x00FF0000, 0x0000FF00, 0x000000FF, 0x00FFFFFF };
-    const std::string file = (std::filesystem::path(dir) / "CACHEME.png").string();
+    const std::string file = (std::filesystem::path(dir) / "v2_CACHEME.png").string();
     REQUIRE(platform::WritePng(file.c_str(), pixels, 2, 2, 8));
     {
         std::ifstream in(file, std::ios::binary);
@@ -923,6 +923,40 @@ TEST_CASE("companion: /api/asset serves cached PNGs with the token", "[companion
     SetCacheDir("");
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("companion: PNG encoder writes ARGB pixels in R, G, B, A scanline order", "[companion]")
+{
+    // 0xAARRGGBB: cyan spell icon pixel and cool IWD2 stone pixel.
+    const uint32_t pixels[2] = { 0xFF14B4FFu, 0xFF5A5F69u };
+    std::vector<unsigned char> png;
+    REQUIRE(platform::EncodePngRgba(pixels, 2, 1, 8, &png));
+    REQUIRE(png.size() > 33);
+    CHECK(png[24] == 8); // bit depth
+    CHECK(png[25] == 6); // RGBA colour type
+    auto u32 = [&png](size_t at) {
+        return (uint32_t(png[at]) << 24) | (uint32_t(png[at + 1]) << 16) | (uint32_t(png[at + 2]) << 8) | uint32_t(png[at + 3]);
+    };
+    std::vector<unsigned char> idat;
+    for (size_t at = 8; at + 12 <= png.size();) {
+        const size_t size = u32(at);
+        REQUIRE(at + 12 + size <= png.size());
+        if (std::memcmp(&png[at + 4], "IDAT", 4) == 0)
+            idat.insert(idat.end(), png.begin() + static_cast<std::ptrdiff_t>(at + 8),
+                png.begin() + static_cast<std::ptrdiff_t>(at + 8 + size));
+        at += size + 12;
+    }
+    REQUIRE_FALSE(idat.empty());
+    std::vector<unsigned char> raw(1 + 2 * 4 + 16);
+    uLongf rawSize = static_cast<uLongf>(raw.size());
+    REQUIRE(uncompress(raw.data(), &rawSize, idat.data(), static_cast<uLong>(idat.size())) == Z_OK);
+    raw.resize(rawSize);
+    const std::vector<unsigned char> expected = {
+        0, // filter None
+        20, 180, 255, 255, // cyan: R, G, B, A
+        90, 95, 105, 255 // stone: R, G, B, A
+    };
+    CHECK(raw == expected);
 }
 
 TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[companion][data]")
@@ -1083,7 +1117,7 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     CHECK(StartsWith(assetResponse, "HTTP/1.1 200 OK\r\n"));
     CHECK(assetResponse.find("Content-Type: image/png") != std::string::npos);
     CHECK(assetResponse.find(std::string("\x89PNG\r\n\x1a\n", 8)) != std::string::npos);
-    CHECK(std::filesystem::exists(std::filesystem::path(cacheDir) / (assetName + ".png")));
+    CHECK(std::filesystem::exists(std::filesystem::path(cacheDir) / ("v2_" + assetName + ".png")));
     SetEnabled(false);
     SetCacheDir("");
     {
@@ -1232,12 +1266,12 @@ TEST_CASE("companion: /api/asset requests parse, cache keys separate types and H
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&mask=diamond", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=MAPICONS&frame=-1", &request, &error));
 
-    // Cache keys include type, frame, crop, mask and the HD flag; the plain
-    // default keeps the P4a key so old caches still serve.
+    // Cache keys include the encoder version (v2: RGBA byte order), type,
+    // frame, crop, mask and the HD flag; old v1 caches are never served.
     AssetRequest plain;
     plain.name = "SPWI101C";
-    CHECK(AssetCacheKey(plain, false) == "SPWI101C");
-    CHECK(AssetCacheKey(plain, true) != "SPWI101C");
+    CHECK(AssetCacheKey(plain, false) == "v2_SPWI101C");
+    CHECK(AssetCacheKey(plain, true) != "v2_SPWI101C");
     CHECK(AssetCacheKey(plain, true).find("hd") != std::string::npos);
     AssetRequest frame;
     frame.name = "MAPICONS";

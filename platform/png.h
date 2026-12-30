@@ -12,8 +12,8 @@ namespace platform {
 bool WritePng(const char* path, const uint32_t* xrgb, int width, int height, int pitchBytes);
 
 // Encodes width x height XRGB8888 pixels (0x00RRGGBB) as an 8-bit RGB PNG,
-// and ARGB8888 pixels (0xAARRGGBB) as an 8-bit RGBA PNG, into out. False on
-// bad arguments or a zlib error.
+// and ARGB8888 pixels (0xAARRGGBB) as an 8-bit RGBA PNG (scanline bytes
+// R, G, B, A), into out. False on bad arguments or a zlib error.
 bool EncodePng(const uint32_t* xrgb, int width, int height, int pitchBytes, std::vector<unsigned char>* out);
 bool EncodePngRgba(const uint32_t* argb, int width, int height, int pitchBytes, std::vector<unsigned char>* out);
 

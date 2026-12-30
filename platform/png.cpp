@@ -32,8 +32,8 @@ void PutChunk(std::vector<unsigned char>& out, const char* type, const unsigned 
 }
 
 // The common encoder. rgba is false for XRGB8888 as 8-bit RGB (colour type
-// 2), true for ARGB8888 as 8-bit RGBA (colour type 6). Filter type 0 (None)
-// before each row.
+// 2), true for ARGB8888 as 8-bit RGBA (colour type 6, bytes R, G, B, A).
+// Filter type 0 (None) before each row.
 bool Encode(const uint32_t* pixels, int width, int height, int pitchBytes, bool rgba, std::vector<unsigned char>* out)
 {
     if (!pixels || !out || width <= 0 || height <= 0 || pitchBytes < width * 4)
@@ -47,11 +47,17 @@ bool Encode(const uint32_t* pixels, int width, int height, int pitchBytes, bool 
         *dst++ = 0;
         for (int x = 0; x < width; x++) {
             const uint32_t p = row[x];
-            if (rgba)
-                *dst++ = static_cast<unsigned char>(p >> 24);
-            *dst++ = static_cast<unsigned char>(p >> 16);
-            *dst++ = static_cast<unsigned char>(p >> 8);
-            *dst++ = static_cast<unsigned char>(p);
+            if (rgba) {
+                // Pixels are 0xAARRGGBB; PNG RGBA scanlines are R, G, B, A.
+                *dst++ = static_cast<unsigned char>((p >> 16) & 0xFF);
+                *dst++ = static_cast<unsigned char>((p >> 8) & 0xFF);
+                *dst++ = static_cast<unsigned char>(p & 0xFF);
+                *dst++ = static_cast<unsigned char>((p >> 24) & 0xFF);
+            } else {
+                *dst++ = static_cast<unsigned char>(p >> 16);
+                *dst++ = static_cast<unsigned char>(p >> 8);
+                *dst++ = static_cast<unsigned char>(p);
+            }
         }
     }
 
