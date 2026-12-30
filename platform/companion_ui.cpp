@@ -558,7 +558,7 @@ body.shot #deviceScaler{border-radius:0}
 .log-wrap{flex:1;display:flex;gap:10px;min-height:0}
 .log-well{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
 .log-head{height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid rgba(200,168,92,.42);font-size:15px;letter-spacing:.11em;text-transform:uppercase;color:#e4d7b6}
-.log-lines{flex:1;overflow-y:auto;padding:8px 14px 10px;font-size:20px;line-height:1.45;display:flex;flex-direction:column;gap:3px;min-height:0}
+)HTML" + R"HTML(.log-lines{flex:1;overflow-y:auto;padding:8px 14px 10px;font-size:20px;line-height:1.45;display:flex;flex-direction:column;gap:3px;min-height:0}
 .ll{display:flex;gap:8px}
 .ll .turn{color:#c6b381;flex:none;font-size:15px;padding-top:2px;letter-spacing:.04em}
 .ll .dmg{color:#ffa05f;font-weight:700}
@@ -665,7 +665,7 @@ body.shot #deviceScaler{border-radius:0}
 .mcard h4{margin:0;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:23px;color:#ffe9b0;font-weight:400;letter-spacing:.03em}
 .field-row{display:flex;align-items:center;gap:10px}
 .field-lbl{width:150px;flex:none;font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:#d8ccae}
-.field-val{flex:1;height:46px;border-radius:3px;border:1px solid #6b5a36;background:rgba(8,7,5,.85);display:flex;align-items:center;padding:0 12px;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:22px;color:#f8ebca;letter-spacing:.03em;box-shadow:inset 0 2px 5px #000}
+)HTML" + R"HTML(.field-val{flex:1;height:46px;border-radius:3px;border:1px solid #6b5a36;background:rgba(8,7,5,.85);display:flex;align-items:center;padding:0 12px;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:22px;color:#f8ebca;letter-spacing:.03em;box-shadow:inset 0 2px 5px #000}
 .field-val.right{justify-content:space-between}
 .tel-row{display:flex;gap:8px;flex-wrap:wrap}
 .tel-badge{flex:1 1 0;min-width:0;overflow:hidden;padding:8px 10px;border-radius:3px;border:1px solid rgba(150,128,84,.55);background:linear-gradient(180deg,rgba(30,26,18,.72),rgba(11,10,8,.82));display:flex;flex-direction:column;gap:3px;box-shadow:inset 0 1px 0 rgba(255,230,170,.1)}
