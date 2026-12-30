@@ -326,7 +326,10 @@ namespace {
             const std::shared_ptr<AssetJob>& job = jobEntry.second;
             std::vector<unsigned char> png;
             const bool ok = decoder(job->request, &png) && !png.empty();
-            if (ok)
+            // The area map carries live fog of war: never write it to the
+            // disk cache, which is keyed only by resource name. The decoder
+            // keeps its own single latest (area, explored, PNG) entry.
+            if (ok && job->request.type != "map")
                 WriteFileBytes(CachePath(dir, key), png);
             {
                 std::lock_guard<std::mutex> lock(r.mutex);
@@ -407,7 +410,10 @@ namespace {
         }
         const std::string key = AssetCacheKey(request, AssetIsHd(request));
         std::string cached;
-        if (ReadFileBytes(CachePath(dir, key), &cached))
+        // Map PNGs are live (fog of war changes while the party walks): never
+        // read a stale per-area file from disk; the decoder answers from its
+        // live mask and in-memory latest result cache.
+        if (request.type != "map" && ReadFileBytes(CachePath(dir, key), &cached))
             return { 200, cached, "" };
         if (!decoder)
             return { 503, "", "asset decoder unavailable" };
@@ -1371,6 +1377,11 @@ bool ParseAssetRequest(const std::string& query, AssetRequest* request, std::str
     request->mask = Lower(Trim(QueryParam(query, "mask")));
     if (!request->mask.empty() && request->mask != "oval" && request->mask != "circle")
         return fail("bad mask");
+    const std::string version = Trim(QueryParam(query, "v"));
+    if (!version.empty()) {
+        if (!ParseNonNegativeInt(version, &request->version))
+            return fail("bad version");
+    }
     return true;
 }
 
@@ -1392,18 +1403,20 @@ std::string AssetCacheKey(const AssetRequest& request, bool hd)
             + std::to_string(request.cropW) + "-" + std::to_string(request.cropH);
     if (!request.mask.empty())
         key += "_m" + request.mask;
+    if (type == "map")
+        key += "_v" + std::to_string(request.version);
     if (hd)
         key += "_hd";
     return key;
 }
 
 std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly,
-    const char* allow)
+    const char* allow, const char* cacheControl)
 {
     std::string out = "HTTP/1.1 " + std::to_string(status) + " " + StatusText(status) + "\r\n";
     out += std::string("Content-Type: ") + (contentType ? contentType : "text/plain") + "\r\n";
     out += "Content-Length: " + std::to_string(body.size()) + "\r\n";
-    out += "Cache-Control: no-store\r\n";
+    out += std::string("Cache-Control: ") + (cacheControl && *cacheControl ? cacheControl : "no-store") + "\r\n";
     out += "X-Content-Type-Options: nosniff\r\n";
     out += "Connection: close\r\n";
     if (status == 405)
@@ -1460,8 +1473,12 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
             return BuildHttpResponse(400, "application/json",
                 "{\"error\": " + JsonString(parseError.empty() ? "bad asset request" : parseError) + "}", head);
         const AssetResponse asset = assetLookup ? assetLookup(assetRequest) : AssetResponse();
-        if (asset.status == 200)
-            return BuildHttpResponse(200, "image/png", asset.png, head);
+        if (asset.status == 200) {
+            // Static chrome/icons can be cached hard by the WebView; the map
+            // carries live Fog-of-War and must always be revalidated/fetched.
+            const char* cacheControl = assetRequest.type == "map" ? "no-store" : "public, max-age=3600";
+            return BuildHttpResponse(200, "image/png", asset.png, head, "GET, HEAD", cacheControl);
+        }
         const std::string error = asset.error.empty() ? "asset not found" : asset.error;
         return BuildHttpResponse(asset.status == 200 ? 404 : asset.status, "application/json",
             "{\"error\": " + JsonString(error) + "}", head);

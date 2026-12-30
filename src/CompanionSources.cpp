@@ -489,8 +489,9 @@ void ReadArea(CInfGame* game, bool worldActive, Snapshot* out)
                 out->mapWidth = infinity->nAreaX;
                 out->mapHeight = infinity->nAreaY;
             }
-            const CVisibilityMap& visibility = area->m_visibility;
+            CVisibilityMap& visibility = area->m_visibility;
             if (visibility.m_pMap) {
+                CSingleLock mapLock(&visibility.m_critSect, TRUE);
                 for (LONG i = 0; i < visibility.m_nMapSize; ++i) {
                     if ((visibility.m_pMap[i] & CVisibilityMap::EXPLORED_FLAG) != 0)
                         ++out->exploredCount;

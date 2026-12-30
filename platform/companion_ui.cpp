@@ -717,7 +717,7 @@ var API = "/api/snapshot?t=" + encodeURIComponent(TOKEN);
 function assetBase() { return "/api/asset?t=" + encodeURIComponent(TOKEN); }
 function bamUrl(name, frame) { return assetBase() + "&type=bam&name=" + encodeURIComponent(name) + "&frame=" + (frame || 0); }
 function bmpUrl(name) { return assetBase() + "&type=bmp&name=" + encodeURIComponent(name); }
-function mapUrl(area) { return assetBase() + "&type=map&name=" + encodeURIComponent(area || ""); }
+function mapUrl(area, v) { return assetBase() + "&type=map&name=" + encodeURIComponent(area || "") + "&v=" + (Number(v) || 0); }
 function effectUrl(e) { return assetBase() + "&type=bam&name=" + encodeURIComponent(e.icon || "STATES2") + "&frame=" + (e.frame || 0); }
 function esc(value) {
   return String(value === undefined || value === null ? "" : value).replace(/[&<>"']/g, function (c) {
@@ -763,6 +763,16 @@ function haptic(kind) {
 }
 function imgTag(src, cls, style) {
   return '<img class="' + (cls || "") + '" src="' + esc(src) + '"' + (style ? ' style="' + style + '"' : "") + ' alt="" onerror="this.style.visibility=\'hidden\'">';
+}
+function htmlToEl(html) {
+  if (!html) return null;
+  var t = document.createElement("template");
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+function setText(id, text) {
+  var el = document.getElementById(id);
+  if (el && el.textContent !== String(text)) el.textContent = String(text);
 }
 
 // Named slice recipes from companion-kit (4x source boxes; the client always
@@ -915,7 +925,8 @@ var S = {
   journalFilter: "All", journalSel: null, journalSearch: "",
   tacticsSel: null, actionActive: null,
   cleanHud: false, padStatus: null,
-  mapImgKey: "", mapImgUrl: "",
+  mapImgKey: "", mapImgUrl: "", mapImgArea: "", mapWanted: null,
+  mapImgInFlight: false, mapImgToken: 0, mapImgTimer: null, mapImgLastReq: 0,
   lastGood: 0, lastError: "", lastRenderJson: ""
 };
 function toast(msg) {
@@ -1047,28 +1058,33 @@ function hpClass(m) {
 }
 function hpBar(m) {
   var pct = m.max > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.max))) : 0;
-  return '<div class="m-hpbar2"><span class="m-hpfill ' + hpClass(m) + '" style="width:' + pct + '%"></span></div>';
+  return '<div class="m-hpbar2"><span class="m-hpfill ' + hpClass(m) + '" data-f="hpfill" style="width:' + pct + '%"></span></div>';
+}
+function effectSig(m) { return (m.effects || []).slice(0, 4).map(function (e) { return (e.icon || "") + ":" + (e.frame || 0); }).join(","); }
+function statusIconsHTML(m) {
+  return (m.effects || []).slice(0, 4).map(function (e) {
+    return '<span class="stat-bezel">' + imgTag(effectUrl(e), "") + '</span>';
+  }).join("");
 }
 function memberCard(m, i, active) {
   var act = active === undefined ? S.active === i : !!active;
-  var statusIcons = (m.effects || []).slice(0, 4).map(function (e) {
-    return '<span class="stat-bezel">' + imgTag(effectUrl(e), "") + '</span>';
-  }).join("");
   var portrait = m.portrait ? imgTag(bmpUrl(m.portrait), "m-portrait") : "";
   return '<button class="member' + (act ? " active" : "") + '" data-act="member" data-idx="' + i + '" title="Inspect ' + esc(m.full) + '">'
     + '<div class="m-frame">' + imgTag(A.portrait_bay_cell, "mfr") + portrait + '</div>'
-    + '<div class="m-info"><div class="m-name">' + esc(m.name) + '</div>'
-    + '<div class="m-cls"><span class="m-cls-name">' + esc(m.cls) + '</span><span class="m-cls-lvl">LV ' + m.lvl + '</span></div>'
-    + '<div class="m-hptxt num">' + m.hp + ' / ' + m.max + ' <small>HP</small></div>'
-    + hpBar(m) + '<div class="m-status">' + statusIcons + '</div></div></button>';
+    + '<div class="m-info"><div class="m-name" data-f="name">' + esc(m.name) + '</div>'
+    + '<div class="m-cls"><span class="m-cls-name" data-f="cls">' + esc(m.cls) + '</span><span class="m-cls-lvl" data-f="lvl">LV ' + m.lvl + '</span></div>'
+    + '<div class="m-hptxt num"><span data-f="hp">' + m.hp + '</span> / <span data-f="maxhp">' + m.max + '</span> <small>HP</small></div>'
+    + hpBar(m) + '<div class="m-status" data-f="status" data-sig="' + esc(effectSig(m)) + '">' + statusIconsHTML(m) + '</div></div></button>';
 }
-function stripHTML(activeIdx) {
+function stripSubText() {
   var s = SNAPSHOT || {};
   var gt = s.game_time || {};
   var explored = exploredPct();
-  var sub = esc(areaName()) + " · " + esc(String(gt.phase || "").toUpperCase()) + (explored !== null ? " · " + explored + "% EXPLORED" : "");
+  return areaName() + " · " + String(gt.phase || "").toUpperCase() + (explored !== null ? " · " + explored + "% EXPLORED" : "");
+}
+function stripHTML(activeIdx) {
   return '<div class="strip">' + D.party.map(function (m, i) { return memberCard(m, i, activeIdx === undefined ? S.active === i : activeIdx === i); }).join("")
-    + '<div class="strip-right"><div class="strip-plaque plaque"><div class="sp1">ICEWIND DALE II</div><div class="sp2">' + sub + '</div><span class="sp-gem" title="Connection healthy"></span></div></div></div>';
+    + '<div class="strip-right"><div class="strip-plaque plaque"><div class="sp1">ICEWIND DALE II</div><div class="sp2" id="stripSub">' + esc(stripSubText()) + '</div><span class="sp-gem" title="Connection healthy"></span></div></div></div>';
 }
 function exploredPct() {
   var s = SNAPSHOT || {};
@@ -1140,21 +1156,22 @@ function mapTokenHTML(m, i) {
   var px = Math.max(0, Math.min(100, 100 * m.x / ms.w));
   var py = Math.max(0, Math.min(100, 100 * m.y / ms.h));
   var src = m.portrait ? bmpUrl(m.portrait) : "";
-  return '<img class="map-token' + (i === S.active ? " active" : "") + '" data-act="member" data-idx="' + i + '" style="left:' + px.toFixed(2) + '%;top:' + py.toFixed(2) + '%" src="' + esc(src) + '" title="' + esc(m.full) + '" onerror="this.style.visibility=\'hidden\'">';
+  return '<img class="map-token' + (i === S.active ? " active" : "") + '" data-key="member:' + i + '" data-act="member" data-idx="' + i + '" style="left:' + px.toFixed(2) + '%;top:' + py.toFixed(2) + '%" src="' + esc(src) + '" title="' + esc(m.full) + '" onerror="this.style.visibility=\'hidden\'">';
 }
 function mapEnemyHTML(e) {
   var ms = (SNAPSHOT && SNAPSHOT.map_size) || {};
   if (!ms.w || !ms.h) return "";
   var px = Math.max(0, Math.min(100, 100 * e.x / ms.w));
   var py = Math.max(0, Math.min(100, 100 * e.y / ms.h));
-  return '<button class="map-pin tone-red' + (S.mapSel === "enemy:" + e.idx ? " sel" : "") + '" data-act="map-enemy" data-idx="' + e.idx + '" style="left:' + px.toFixed(2) + '%;top:' + py.toFixed(2) + '%">'
+  return '<button class="map-pin tone-red' + (S.mapSel === "enemy:" + e.idx ? " sel" : "") + '" data-key="enemy:' + e.id + '" data-act="map-enemy" data-idx="' + e.idx + '" style="left:' + px.toFixed(2) + '%;top:' + py.toFixed(2) + '%">'
     + imgTag(A.pin_18, "pin-img") + '<span class="pl">' + esc(e.name) + '</span></button>';
 }
 function quickItemsHTML(m) {
   var usable = (m.inventory || []).filter(isUsableItem).slice(0, 3);
   if (!usable.length) return '<div class="tiny" style="padding:4px 2px">No quick items in inventory.</div>';
   return usable.map(function (it) {
-    var armed = targetingLive() && targetingLive().resref === it.resref && targetingLive().member === m.idx;
+    var tl = targetingLive();
+    var armed = tl && tl.resref === it.resref && tl.member === m.idx;
     return '<button class="qi' + (armed ? " armed" : "") + '" data-act="arm-item" data-idx="' + m.inventory.indexOf(it) + '" data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(it.name || it.resref) + '">'
       + '<span class="qi-slot">' + imgTag(itemIconUrl(it), "") + '</span>'
       + '<span class="qi-txt"><b>' + esc(it.name || it.resref) + '</b><small>Slot ' + (SLOT_NAMES[it.slot] || it.slot) + '</small></span>'
@@ -1164,14 +1181,10 @@ function quickItemsHTML(m) {
 function mapHTML() {
   var s = SNAPSHOT || {};
   var m = member();
-  var ms = s.map_size || {};
   var gt = s.game_time || {};
   var explored = exploredPct();
   var mapA = areaCode();
-  var mapKey = mapA + ":" + (s.explored || 0);
-  if (S.mapImgKey !== mapKey) { S.mapImgKey = mapKey; S.mapImgUrl = mapA ? mapUrl(mapA) : ""; }
-  A.ar1000_map = S.mapImgUrl;
-  document.documentElement.style.setProperty("--img_ar1000_map", S.mapImgUrl ? "url('" + S.mapImgUrl + "')" : "none");
+  var mapUrlCur = (S.mapImgArea === mapA && S.mapImgUrl) ? S.mapImgUrl : "";
 
   var tokenHtml = D.party.map(mapTokenHTML).join("");
   var enemyHtml = D.enemies.map(mapEnemyHTML).join("");
@@ -1209,39 +1222,248 @@ function mapHTML() {
       quickInner += '<div class="mq-head"><span class="mq-name">' + esc(m.full) + '<small>' + esc(m.cls) + ' ' + m.lvl + '</small></span><span class="tiny">No castable spells</span></div>';
     }
   }
-  quickInner += '<div class="mq-head"><span class="tiny">Quick Items</span><span class="tiny">' + plural(m.effects.length, "active effect") + '</span></div>'
+  quickInner += '<div class="mq-head"><span class="tiny">Quick Items</span><span class="tiny" id="mapEffectsCnt">' + plural(m.effects.length, "active effect") + '</span></div>'
     + '<div class="qi-row">' + quickItemsHTML(m) + '</div>';
 
   var hour = gt.hour !== undefined ? Number(gt.hour) + ":00" : "";
   var weather = gt.weather ? String(gt.weather) : "Clear";
   weather = weather.charAt(0).toUpperCase() + weather.slice(1);
   var timeLine = "Day " + (gt.day || 0) + (hour ? " · " + hour : "") + " · " + weather;
+  var calloutImg = S.mapGlobe ? A.globe_housing : (S.mapSel && S.mapSel.indexOf("enemy:") === 0 ? A.pin_18 : A.world_globe);
 
   return '<div class="content"><div class="map-grid">'
     + '<div class="map-left">'
     + '<div class="map-title plaque p-jrnl"><div class="mt1">' + esc(areaName()) + '</div><div class="mt2">Area ' + esc(mapA || "—") + ' · ' + esc(s.chapter === undefined ? "—" : chapterLabel(s.chapter)) + '</div></div>'
     + '<div class="map-info slate brass">'
-    + '<div><div class="info-k">Chapter</div><div class="info-v">' + (s.chapter === undefined ? "—" : esc(chapterLabel(s.chapter))) + (s.paused ? ' <small>· Paused</small>' : ' <small>· Live</small>') + '</div></div>'
-    + '<div><div class="info-k">Explored</div><div class="info-v num">' + (explored === null ? "—" : explored + "%") + ' <small>of ' + esc(mapA || "—") + '</small></div><div class="exp-bar"><div class="exp-fill" style="width:' + (explored === null ? 0 : explored) + '%"></div></div></div>'
-    + '<div><div class="info-k">Gold</div><div class="gold-box"><div class="gv num">' + fmtNum(s.gold || 0) + ' GP</div></div></div>'
-    + '<div><div class="info-k">Time &amp; Weather</div><div class="info-v">' + esc(timeLine) + '</div></div>'
+    + '<div><div class="info-k">Chapter</div><div class="info-v"><span id="mapChapterVal">' + (s.chapter === undefined ? "—" : esc(chapterLabel(s.chapter))) + '</span> <small id="mapPausedTag">' + (s.paused ? "· Paused" : "· Live") + '</small></div></div>'
+    + '<div><div class="info-k">Explored</div><div class="info-v num"><span id="mapExploredVal">' + (explored === null ? "—" : explored + "%") + '</span> <small>of <span id="mapExploredArea">' + esc(mapA || "—") + '</span></small></div><div class="exp-bar"><div class="exp-fill" id="mapExpFill" style="width:' + (explored === null ? 0 : explored) + '%"></div></div></div>'
+    + '<div><div class="info-k">Gold</div><div class="gold-box"><div class="gv num" id="mapGold">' + fmtNum(s.gold || 0) + ' GP</div></div></div>'
+    + '<div><div class="info-k">Time &amp; Weather</div><div class="info-v" id="mapTime">' + esc(timeLine) + '</div></div>'
     + '</div>'
     + '<div class="map-cmds">'
-    + '<button class="cmd-btn' + (s.paused ? " paused" : "") + '" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-orb">' + imgTag(A.pause_sage_orb, "") + '</span><span class="cmd-txt"><span class="cmd-l">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="cmd-s">' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></button>'
-    + '<button class="cmd-btn" data-act="cmd-toast" data-msg="Select All is a TV-side action (P4c)"><img class="cic" src="' + esc(A.act_select_all) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Select All</span><span class="cmd-s">' + D.party.length + ' party members</span></span></button>'
-    + '<button class="cmd-btn" data-act="cmd-toast" data-msg="Party AI ' + (s.party_ai ? "is ON" : "is OFF") + ' on TV"><img class="cic" src="' + esc(A.act_ai) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Party AI</span><span class="cmd-s">' + (s.party_ai ? "ON · read-only status" : "OFF · read-only status") + '</span></span></button>'
+    + '<button class="cmd-btn' + (s.paused ? " paused" : "") + '" id="mapPauseBtn" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-orb">' + imgTag(A.pause_sage_orb, "") + '</span><span class="cmd-txt"><span class="cmd-l" id="mapPauseLabel">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="cmd-s" id="mapPauseSub">' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></button>'
+    + '<button class="cmd-btn" data-act="cmd-toast" data-msg="Select All is a TV-side action (P4c)"><img class="cic" src="' + esc(A.act_select_all) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Select All</span><span class="cmd-s" id="mapSelectSub">' + D.party.length + ' party members</span></span></button>'
+    + '<button class="cmd-btn" id="mapAiBtn" data-act="cmd-toast" data-msg="Party AI ' + (s.party_ai ? "is ON" : "is OFF") + ' on TV"><img class="cic" src="' + esc(A.act_ai) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Party AI</span><span class="cmd-s" id="mapAiSub">' + (s.party_ai ? "ON · read-only status" : "OFF · read-only status") + '</span></span></button>'
     + '<button class="cmd-btn" data-act="cmd-toast" data-msg="Rest and heal with the pad (CAMP &amp; HEAL on TV)"><img class="cic" src="' + esc(A.act_rest) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Rest</span><span class="cmd-s">CAMP &amp; HEAL (TV)</span></span></button>'
     + '</div>'
-    + '<div class="map-quick slate brass">' + quickInner + '</div>'
+    + '<div class="map-quick slate brass" id="mapQuick">' + quickInner + '</div>'
     + '</div>'
     + '<div class="map-frame"><div class="map-view">'
-    + '<div class="map-world" style="transform:scale(' + S.mapZoom + ');background-image:' + (S.mapImgUrl ? "url('" + S.mapImgUrl + "')" : "none") + '"><div class="fog-of-war"></div>' + enemyHtml + tokenHtml + '</div>'
-    + '<div class="map-chips"><span class="chip">' + esc(mapA || "—") + ' · ' + esc(areaName()) + '</span><span class="chip gold">Party ×' + D.party.length + '</span><span class="chip red">Hostiles ×' + D.enemies.length + '</span></div>'
+    + '<div class="map-world" id="mapWorld" style="transform:scale(' + S.mapZoom + ');background-image:' + (mapUrlCur ? "url('" + mapUrlCur + "')" : "none") + '"><div class="fog-of-war"></div>' + enemyHtml + tokenHtml + '</div>'
+    + '<div class="map-chips"><span class="chip" id="mapChipArea">' + esc(mapA || "—") + ' · ' + esc(areaName()) + '</span><span class="chip gold" id="mapChipParty">Party ×' + D.party.length + '</span><span class="chip red" id="mapChipHostiles">Hostiles ×' + D.enemies.length + '</span></div>'
     + '<div class="map-ctrls"><button class="map-ctrl" data-act="map-zoom" data-d="in" title="Zoom in">+</button><button class="map-ctrl" data-act="map-zoom" data-d="out" title="Zoom out">−</button><button class="map-ctrl reset" data-act="map-zoom" data-d="reset">Reset</button></div>'
-    + '<div class="map-callout' + (S.mapCalloutClosed ? " hidden" : "") + '"><img class="cc-pin" src="' + esc(S.mapGlobe ? A.globe_housing : (S.mapSel && S.mapSel.indexOf("enemy:") === 0 ? A.pin_18 : A.world_globe)) + '" alt=""><div class="cc-body"><div class="cc-k">' + esc(calloutKicker) + '</div><div class="cc-t">' + esc(calloutTitle) + '</div><div class="cc-d">' + esc(calloutDesc) + '</div></div><button class="cc-close" data-act="map-callout-close" title="Dismiss callout">×</button></div>'
+    + '<div class="map-callout' + (S.mapCalloutClosed ? " hidden" : "") + '" id="mapCallout"><img class="cc-pin" id="mapCalloutImg" src="' + esc(calloutImg) + '" alt=""><div class="cc-body"><div class="cc-k" id="mapCalloutKicker">' + esc(calloutKicker) + '</div><div class="cc-t" id="mapCalloutTitle">' + esc(calloutTitle) + '</div><div class="cc-d" id="mapCalloutDesc">' + esc(calloutDesc) + '</div></div><button class="cc-close" data-act="map-callout-close" title="Dismiss callout">×</button></div>'
     + '<button class="globe-wrap" data-act="map-globe" title="World Map"><img class="globe-housing" src="' + esc(A.globe_housing) + '" alt=""><span class="globe-plate">WORLD MAP</span></button>'
     + '</div></div>'
     + '</div></div>';
+}
+)HTML" + R"HTML(function mapDesiredKey() { return areaCode() + ":" + ((SNAPSHOT && SNAPSHOT.explored) || 0); }
+function applyMapUrl(url) {
+  S.mapImgUrl = url;
+  A.ar1000_map = url;
+  document.documentElement.style.setProperty("--img_ar1000_map", url ? "url('" + url + "')" : "none");
+  var w = document.getElementById("mapWorld");
+  if (w) w.style.backgroundImage = url ? "url('" + url + "')" : "none";
+}
+function resetMapImageForArea(area) {
+  S.mapImgArea = area;
+  S.mapImgKey = "";
+  S.mapImgToken += 1;
+  S.mapImgInFlight = false;
+  if (S.mapImgTimer) { clearTimeout(S.mapImgTimer); S.mapImgTimer = null; }
+  S.mapWanted = null;
+  applyMapUrl("");
+}
+function scheduleMapPreload(minWait) {
+  if (S.mapImgTimer || S.mapImgInFlight) return;
+  var w = S.mapWanted;
+  if (!w || w.area !== areaCode() || w.key === S.mapImgKey) return;
+  var now = Date.now();
+  var wait = S.mapImgUrl ? Math.max(0, 450 - (now - S.mapImgLastReq)) : 0;
+  if (minWait && minWait > wait) wait = minWait;
+  if (wait <= 0) { startMapPreload(); return; }
+  S.mapImgTimer = setTimeout(function () {
+    S.mapImgTimer = null;
+    startMapPreload();
+  }, wait);
+}
+function startMapPreload() {
+  if (S.mapImgInFlight) return;
+  var w = S.mapWanted;
+  if (!w || w.area !== areaCode() || w.key === S.mapImgKey) return;
+  var now = Date.now();
+  if (S.mapImgUrl && now - S.mapImgLastReq < 450) {
+    scheduleMapPreload(450 - (now - S.mapImgLastReq));
+    return;
+  }
+  S.mapImgLastReq = now;
+  var token = ++S.mapImgToken;
+  S.mapImgInFlight = true;
+  var pre = new Image();
+  function commit() {
+    if (token !== S.mapImgToken) return;
+    S.mapImgInFlight = false;
+    if (w.area !== areaCode()) { scheduleMapPreload(0); return; }
+    S.mapImgArea = w.area;
+    S.mapImgKey = w.key;
+    applyMapUrl(w.url);
+    var cur = S.mapWanted;
+    if (cur && cur.area === areaCode() && cur.key !== S.mapImgKey)
+      scheduleMapPreload(0);
+  }
+  pre.onload = function () {
+    if (token !== S.mapImgToken) return;
+    if (typeof pre.decode === "function") {
+      try { pre.decode().then(commit, commit); } catch (e) { commit(); }
+    } else { commit(); }
+  };
+  pre.onerror = function () {
+    if (token !== S.mapImgToken) return;
+    S.mapImgInFlight = false;
+  };
+  pre.src = w.url;
+}
+function requestMapImage(area, explored) {
+  if (!area) return;
+  if (S.mapImgArea !== area) resetMapImageForArea(area);
+  var key = area + ":" + (Number(explored) || 0);
+  S.mapWanted = { area: area, key: key, url: mapUrl(area, explored) };
+  if (S.mapImgKey === key || S.mapImgInFlight) return;
+  scheduleMapPreload(0);
+}
+function syncMapView() {
+  var s = SNAPSHOT || {};
+  var m = member();
+  var ms = s.map_size || {};
+  var gt = s.game_time || {};
+  var mapA = areaCode();
+  var explored = exploredPct();
+  requestMapImage(mapA, s.explored || 0);
+  var world = document.getElementById("mapWorld");
+  if (!world) return;
+  var tf = "scale(" + S.mapZoom + ")";
+  if (world.style.transform !== tf) world.style.transform = tf;
+
+  // Party tokens: reuse the same DOM + portrait <img> nodes, move by style.
+  var tokenMap = {};
+  world.querySelectorAll(".map-token").forEach(function (el) { tokenMap[el.getAttribute("data-key")] = el; });
+  for (var i = 0; i < D.party.length; i++) {
+    var mm = D.party[i];
+    var key = "member:" + i;
+    var el = tokenMap[key];
+    if (!el) {
+      el = htmlToEl(mapTokenHTML(mm, i));
+      if (el) world.appendChild(el);
+    }
+    if (!el) continue;
+    delete tokenMap[key];
+    var px = ms.w && ms.h ? Math.max(0, Math.min(100, 100 * mm.x / ms.w)) : 0;
+    var py = ms.w && ms.h ? Math.max(0, Math.min(100, 100 * mm.y / ms.h)) : 0;
+    el.style.left = px.toFixed(2) + "%";
+    el.style.top = py.toFixed(2) + "%";
+    el.classList.toggle("active", i === S.active);
+    el.setAttribute("title", mm.full);
+    var src = mm.portrait ? bmpUrl(mm.portrait) : "";
+    if (src && (el.getAttribute("src") || "") !== src) el.setAttribute("src", src);
+  }
+  for (var tk in tokenMap) { if (tk.indexOf("member:") === 0) tokenMap[tk].remove(); }
+
+  // Enemy pins: keyed incremental create/update/remove; existing pins keep
+  // their <img> node untouched while only position/label/selection move.
+  var pinMap = {};
+  world.querySelectorAll(".map-pin[data-key]").forEach(function (el) { pinMap[el.getAttribute("data-key")] = el; });
+  var keep = {};
+  for (var ei = 0; ei < D.enemies.length; ei++) {
+    var e = D.enemies[ei];
+    var ek = "enemy:" + e.id;
+    keep[ek] = true;
+    var pin = pinMap[ek];
+    if (!pin) {
+      pin = htmlToEl(mapEnemyHTML(e));
+      if (pin) world.appendChild(pin);
+    }
+    if (!pin) continue;
+    var epx = ms.w && ms.h ? Math.max(0, Math.min(100, 100 * e.x / ms.w)) : 0;
+    var epy = ms.w && ms.h ? Math.max(0, Math.min(100, 100 * e.y / ms.h)) : 0;
+    pin.style.left = epx.toFixed(2) + "%";
+    pin.style.top = epy.toFixed(2) + "%";
+    pin.setAttribute("data-idx", String(e.idx));
+    pin.classList.toggle("sel", S.mapSel === "enemy:" + e.idx);
+    var pl = pin.querySelector(".pl");
+    if (pl && pl.textContent !== e.name) pl.textContent = e.name;
+  }
+  for (var pk in pinMap) { if (!keep[pk]) pinMap[pk].remove(); }
+
+  // Live text / bars in place (no <img> or layout rebuilds).
+  setText("mapChapterVal", s.chapter === undefined ? "—" : chapterLabel(s.chapter));
+  setText("mapPausedTag", s.paused ? "· Paused" : "· Live");
+  setText("mapExploredVal", explored === null ? "—" : explored + "%");
+  setText("mapExploredArea", mapA || "—");
+  var fill = document.getElementById("mapExpFill");
+  if (fill) fill.style.width = (explored === null ? 0 : explored) + "%";
+  setText("mapGold", fmtNum(s.gold || 0) + " GP");
+  var hour = gt.hour !== undefined ? Number(gt.hour) + ":00" : "";
+  var weather = gt.weather ? String(gt.weather) : "Clear";
+  weather = weather.charAt(0).toUpperCase() + weather.slice(1);
+  setText("mapTime", "Day " + (gt.day || 0) + (hour ? " · " + hour : "") + " · " + weather);
+  var pb = document.getElementById("mapPauseBtn");
+  if (pb) {
+    pb.classList.toggle("paused", !!s.paused);
+    pb.setAttribute("data-msg", s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)");
+  }
+  setText("mapPauseLabel", s.paused ? "Resume Time" : "Pause Time");
+  setText("mapPauseSub", s.paused ? "PAUSED · ON TV" : "LIVE · ON TV");
+  var ai = document.getElementById("mapAiBtn");
+  if (ai) ai.setAttribute("data-msg", "Party AI " + (s.party_ai ? "is ON" : "is OFF") + " on TV");
+  setText("mapAiSub", s.party_ai ? "ON · read-only status" : "OFF · read-only status");
+  setText("mapSelectSub", D.party.length + " party members");
+  setText("mapEffectsCnt", plural(m.effects.length, "active effect"));
+  setText("mapChipArea", (mapA || "—") + " · " + areaName());
+  setText("mapChipParty", "Party ×" + D.party.length);
+  setText("mapChipHostiles", "Hostiles ×" + D.enemies.length);
+  var tl = targetingLive();
+  var quick = document.getElementById("mapQuick");
+  if (quick) {
+    quick.querySelectorAll(".qs[data-act='arm-spell']").forEach(function (el) {
+      el.classList.toggle("armed", !!(tl && tl.resref && tl.resref === el.getAttribute("data-resref")));
+    });
+    quick.querySelectorAll(".qi").forEach(function (el) {
+      el.classList.toggle("armed", !!(tl && tl.resref === el.getAttribute("data-resref") && tl.member === m.idx));
+    });
+  }
+
+  // Callout content (Area Overview / Hostile / World Map).
+  var calloutKicker = "Area Overview";
+  var calloutTitle = areaName();
+  var calloutDesc = D.party.length + " party · " + plural(D.enemies.length, "hostile") + " · " + plural(D.doors.length, "door") + " · " + plural(D.containers.length, "container");
+  var calloutImg = A.world_globe;
+  if (S.mapSel && S.mapSel.indexOf("enemy:") === 0) {
+    var e2 = D.enemies[Number(S.mapSel.split(":")[1])];
+    if (e2) { calloutKicker = "Hostile"; calloutTitle = e2.name; calloutDesc = e2.hp + " / " + e2.max + " HP · (" + e2.x + ", " + e2.y + ")"; calloutImg = A.pin_18; }
+  }
+  if (S.mapGlobe) {
+    calloutKicker = "World Map"; calloutTitle = "Icewind Dale — World Map"; calloutImg = A.globe_housing;
+    calloutDesc = "The active area is " + areaName() + " (" + mapA + "). Ten-Towns cling to the shores of Lac Dinneshere, Maer Dualdon and Redwaters beneath the Spine of the World.";
+  }
+  setText("mapCalloutKicker", calloutKicker);
+  setText("mapCalloutTitle", calloutTitle);
+  setText("mapCalloutDesc", calloutDesc);
+  var ccImg = document.getElementById("mapCalloutImg");
+  if (ccImg && calloutImg && ccImg.getAttribute("src") !== calloutImg) ccImg.setAttribute("src", calloutImg);
+  var callout = document.getElementById("mapCallout");
+  if (callout) callout.classList.toggle("hidden", !!S.mapCalloutClosed);
+}
+function mapMemberSig(m) {
+  return [m.idx, m.id, m.full, m.cls, m.lvl, m.portrait,
+    (m.spells || []).map(function (sp) { return [sp.list, sp.level, sp.resref, sp.name, sp.icon, sp.castable, sp.memorized, sp.targeted].join("/"); }).join(","),
+    (m.inventory || []).map(function (it) { return [it.slot, it.resref, it.name, it.icon].join("/"); }).join(","),
+    (m.effects || []).length].join("|");
+}
+function mapFp() {
+  var s = SNAPSHOT || {};
+  var ms = s.map_size || {};
+  return [areaCode(), areaName(), s.chapter, ms.w, ms.h, S.active, mapMemberSig(member()),
+    D.party.map(function (p) { return [p.idx, p.id, p.full, p.portrait].join("/"); }).join(",")].join("~");
 }
 
 // ---- PARTY ----
@@ -1270,9 +1492,9 @@ function ledgerHTML(m) {
       + '<div class="led-row"><span class="lk">Race</span><span class="lv">' + esc(m.race) + '</span></div>'
       + '<div class="led-row"><span class="lk">Class</span><span class="lv">' + esc(m.cls) + ' ' + m.lvl + '</span></div>'
       + '<div class="led-row"><span class="lk">Portrait</span><span class="lv num">' + esc(m.portrait || "—") + '</span></div>'
-      + '<div class="led-row"><span class="lk">Position</span><span class="lv num">' + m.x + ', ' + m.y + '</span></div>'
-      + '<div class="led-row"><span class="lk">Facing</span><span class="lv num">' + m.facing + '</span></div>'
-)HTML" + R"HTML(      + '<div class="led-row"><span class="lk">Morale</span><span class="lv num">' + m.morale + '</span></div>'
+      + '<div class="led-row"><span class="lk">Position</span><span class="lv num" id="pvPos">' + m.x + ', ' + m.y + '</span></div>'
+      + '<div class="led-row"><span class="lk">Facing</span><span class="lv num" id="pvFacing">' + m.facing + '</span></div>'
+)HTML" + R"HTML(      + '<div class="led-row"><span class="lk">Morale</span><span class="lv num" id="pvMorale">' + m.morale + '</span></div>'
       + '<div class="led-row"><span class="lk">Encumbrance</span><span class="lv num">' + enc.weight + ' / ' + enc.max + ' lb</span></div>'
       + '<div class="led-row"><span class="lk">XP</span><span class="lv num">' + fmtNum(m.xp) + '</span></div>';
   }
@@ -1531,7 +1753,7 @@ function spellsHTML() {
     + '</div></div>';
 }
 
-// ---- TACTICS ----
+)HTML" + R"HTML(// ---- TACTICS ----
 function enemyStateWord(e) {
   var pct = e.max > 0 ? 100 * e.hp / e.max : 0;
   if (pct <= 10) return "Near Death";
@@ -1539,31 +1761,44 @@ function enemyStateWord(e) {
   if (pct <= 70) return "Injured";
   return "Healthy";
 }
+function enemyCardHTML(e) {
+  var pct = e.max > 0 ? Math.max(0, Math.min(100, Math.round(100 * e.hp / e.max))) : 0;
+  var sel = S.tacticsSel === e.idx;
+  return '<div class="enemy-card' + (sel ? " sel" : "") + '" data-key="enemy:' + e.id + '" data-act="tac-select" data-idx="' + e.idx + '">'
+    + '<div class="enemy-crest">' + imgTag(A.pin_18, "") + '</div>'
+    + '<div class="enemy-main"><div class="enemy-name">' + esc(e.name) + '</div><div class="enemy-sub">Hostile · (' + e.x + ', ' + e.y + ')</div>'
+    + '<div class="enemy-hpbar"><div class="enemy-hpfill" style="width:' + pct + '%"></div></div>'
+    + '<div class="enemy-state num">' + enemyStateWord(e) + ' · ' + e.hp + ' / ' + e.max + ' HP</div></div>'
+    + '<div class="enemy-side"><div class="enemy-dist num" style="line-height:1.15">' + esc(enemyStateWord(e)) + '</div><div class="enemy-ac">Hostile</div></div></div>';
+}
+function doorCardHTML(d) {
+  return '<button class="interact-card" data-key="door:' + d.id + '" data-act="cmd-toast" data-msg="' + esc(d.name + (d.locked ? " — Locked" : "") + (d.open ? " — Open" : " — Closed")) + '">'
+    + '<div class="interact-slot">' + imgTag(A.icon_key, "") + '</div><div class="interact-name">' + esc(d.name) + '</div>'
+    + '<span class="chip ' + (d.locked ? "red" : (d.open ? "green" : "gold")) + '">' + (d.locked ? "Locked" : (d.open ? "Open" : "Closed")) + '</span><div class="interact-sub">Door</div></button>';
+}
+function containerCardHTML(c) {
+  var icon = c.kind === "pile" ? A.cont_ground : A.cont_chest;
+  return '<button class="interact-card" data-key="container:' + c.id + '" data-act="cmd-toast" data-msg="' + esc(c.name + " — " + c.kind) + '">'
+    + '<div class="interact-slot">' + imgTag(icon, "") + '</div><div class="interact-name">' + esc(c.name) + '</div>'
+    + '<span class="chip gold">' + (c.kind === "pile" ? "Pile" : "Container") + '</span><div class="interact-sub">' + esc(c.kind) + '</div></button>';
+}
+function logLinesSig(log) { return JSON.stringify(log || []); }
+function logLinesHTML(log) {
+  return (log || []).slice(-16).map(function (line) {
+    var cls = "sys";
+    if (/critical/i.test(line)) cls = "crit";
+    else if (/heal|cures|restore/i.test(line)) cls = "heal";
+    else if (/damage/i.test(line)) cls = "dmg";
+    else if (/save/i.test(line)) cls = "save";
+    else if (/casts|spell/i.test(line)) cls = "magic";
+    return '<div class="ll"><span class="turn num">›</span><span><span class="' + cls + '">' + esc(line) + '</span></span></div>';
+  }).join("") || '<div class="ll"><span class="turn num">›</span><span class="sys">No combat log lines yet.</span></div>';
+}
 function tacticsHTML() {
   var m = member();
   var s = SNAPSHOT || {};
-  var enemies = D.enemies.map(function (e) {
-    var pct = e.max > 0 ? Math.max(0, Math.min(100, Math.round(100 * e.hp / e.max))) : 0;
-    var sel = S.tacticsSel === e.idx;
-    return '<div class="enemy-card' + (sel ? " sel" : "") + '" data-act="tac-select" data-idx="' + e.idx + '">'
-      + '<div class="enemy-crest">' + imgTag(A.pin_18, "") + '</div>'
-      + '<div class="enemy-main"><div class="enemy-name">' + esc(e.name) + '</div><div class="enemy-sub">Hostile · (' + e.x + ', ' + e.y + ')</div>'
-      + '<div class="enemy-hpbar"><div class="enemy-hpfill" style="width:' + pct + '%"></div></div>'
-      + '<div class="enemy-state num">' + enemyStateWord(e) + ' · ' + e.hp + ' / ' + e.max + ' HP</div></div>'
-      + '<div class="enemy-side"><div class="enemy-dist num" style="line-height:1.15">' + esc(enemyStateWord(e)) + '</div><div class="enemy-ac">Hostile</div></div></div>';
-  }).join("") || '<div class="jr-empty">No hostiles visible on explored tiles.</div>';
-  var inter = "";
-  D.doors.forEach(function (d) {
-    inter += '<button class="interact-card" data-act="cmd-toast" data-msg="' + esc(d.name + (d.locked ? " — Locked" : "") + (d.open ? " — Open" : " — Closed")) + '">'
-      + '<div class="interact-slot">' + imgTag(A.icon_key, "") + '</div><div class="interact-name">' + esc(d.name) + '</div>'
-      + '<span class="chip ' + (d.locked ? "red" : (d.open ? "green" : "gold")) + '">' + (d.locked ? "Locked" : (d.open ? "Open" : "Closed")) + '</span><div class="interact-sub">Door</div></button>';
-  });
-  D.containers.forEach(function (c) {
-    var icon = c.kind === "pile" ? A.cont_ground : A.cont_chest;
-)HTML" + R"HTML(    inter += '<button class="interact-card" data-act="cmd-toast" data-msg="' + esc(c.name + " — " + c.kind) + '">'
-      + '<div class="interact-slot">' + imgTag(icon, "") + '</div><div class="interact-name">' + esc(c.name) + '</div>'
-      + '<span class="chip gold">' + (c.kind === "pile" ? "Pile" : "Container") + '</span><div class="interact-sub">' + esc(c.kind) + '</div></button>';
-  });
+  var enemies = D.enemies.map(enemyCardHTML).join("") || '<div class="jr-empty">No hostiles visible on explored tiles.</div>';
+  var inter = D.doors.map(doorCardHTML).join("") + D.containers.map(containerCardHTML).join("");
   if (!inter) inter = '<div class="jr-empty">No doors or containers visible on explored tiles.</div>';
   var quickSpells = spellsOf(m).filter(function (sp) { return (sp.castable || 0) > 0 && sp.targeted !== false; }).slice(0, 3);
   var quickItems = (m.inventory || []).filter(isUsableItem).slice(0, 3);
@@ -1596,33 +1831,142 @@ function tacticsHTML() {
   deck += tile(slot(imgTag(A.combat_search, "act"), "Search", "", "R"), 'action', 'data-id="search" data-msg="Search — TV-side action"', "search");
 
   var log = s.combat_log || [];
-  var logLines = log.slice(-16).map(function (line, idx) {
-    var cls = "sys";
-    if (/critical/i.test(line)) cls = "crit";
-    else if (/heal|cures|restore/i.test(line)) cls = "heal";
-    else if (/damage/i.test(line)) cls = "dmg";
-    else if (/save/i.test(line)) cls = "save";
-    else if (/casts|spell/i.test(line)) cls = "magic";
-    return '<div class="ll"><span class="turn num">›</span><span><span class="' + cls + '">' + esc(line) + '</span></span></div>';
-  }).join("") || '<div class="ll"><span class="turn num">›</span><span class="sys">No combat log lines yet.</span></div>';
+  var logLines = logLinesHTML(log);
   return '<div class="content"><div class="tactics-grid">'
     + '<div class="tac-left">'
-    + '<div class="tac-head plaque p-jrnl"><span class="tt">Nearby Enemies</span><span class="ts">' + plural(D.enemies.length, "hostile") + ' · explored tiles</span></div>'
-    + '<div class="enemy-list" style="overflow-y:auto;max-height:430px">' + enemies + '</div>'
-    + '<div class="tac-subhead"><span class="tt">Doors &amp; Interactables</span><span class="cs tiny">' + plural(D.doors.length, "door") + ' · ' + plural(D.containers.length, "container") + '</span></div>'
-    + '<div class="interact-row" style="height:auto;min-height:252px;max-height:262px;overflow-y:auto">' + inter + '</div>'
+    + '<div class="tac-head plaque p-jrnl"><span class="tt">Nearby Enemies</span><span class="ts" id="tacEnemyCount">' + plural(D.enemies.length, "hostile") + ' · explored tiles</span></div>'
+    + '<div class="enemy-list" id="tacEnemies" style="overflow-y:auto;max-height:430px">' + enemies + '</div>'
+    + '<div class="tac-subhead"><span class="tt">Doors &amp; Interactables</span><span class="cs tiny" id="tacInteractCount">' + plural(D.doors.length, "door") + ' · ' + plural(D.containers.length, "container") + '</span></div>'
+    + '<div class="interact-row" id="tacInteract" style="height:auto;min-height:252px;max-height:262px;overflow-y:auto">' + inter + '</div>'
     + '</div>'
     + '<div class="tac-right">'
-    + '<div class="deck-head plaque p-jrnl"><span class="dh-t">' + esc(m.full) + ' — Actions</span><span class="dh-s">' + esc(m.cls) + ' ' + m.lvl + (s.paused ? ' · PAUSED' : ' · LIVE') + '</span></div>'
-    + '<div class="action-deck">' + deck + '</div>'
+    + '<div class="deck-head plaque p-jrnl"><span class="dh-t">' + esc(m.full) + ' — Actions</span><span class="dh-s" id="tacDeckState">' + esc(m.cls) + ' ' + m.lvl + (s.paused ? ' · PAUSED' : ' · LIVE') + '</span></div>'
+    + '<div class="action-deck" id="tacDeck">' + deck + '</div>'
     + '<div class="log-wrap"><div class="log-well slate brass">'
-    + '<div class="log-head"><span>Combat Log</span><span>' + plural(log.length, "entry", "entries") + '</span></div>'
+    + '<div class="log-head"><span>Combat Log</span><span id="tacLogCount">' + plural(log.length, "entry", "entries") + '</span></div>'
     + '<div class="log-lines" data-keep="log" id="logLines">' + logLines + '</div></div>'
-    + '<button class="sage-panel' + (s.paused ? " paused" : "") + '" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-socket">' + imgTag(A.pause_sage_orb, "") + '</span><span class="sage-txt"><span class="st-main">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="st-sub"><span class="dot"></span>' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></button>'
+    + '<button class="sage-panel' + (s.paused ? " paused" : "") + '" id="tacSage" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-socket">' + imgTag(A.pause_sage_orb, "") + '</span><span class="sage-txt"><span class="st-main" id="tacSageMain">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="st-sub"><span class="dot"></span><span id="tacSageSub">' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></span></button>'
     + '</div>'
     + '</div>'
     + '</div></div>';
 }
+)HTML" + R"HTML(function syncTacticsLive() {
+  var s = SNAPSHOT || {};
+  var m = member();
+  var enemies = document.getElementById("tacEnemies");
+  if (enemies) {
+    var emap = {};
+    enemies.querySelectorAll(".enemy-card[data-key]").forEach(function (el) { emap[el.getAttribute("data-key")] = el; });
+    var keep = {};
+    for (var i = 0; i < D.enemies.length; i++) {
+      var e = D.enemies[i];
+      var k = "enemy:" + e.id;
+      keep[k] = true;
+      var card = emap[k];
+      if (!card) {
+        card = htmlToEl(enemyCardHTML(e));
+        if (card) enemies.appendChild(card);
+      }
+      if (!card) continue;
+      card.setAttribute("data-idx", String(e.idx));
+      card.classList.toggle("sel", S.tacticsSel === e.idx);
+      var nm = card.querySelector(".enemy-name");
+      if (nm && nm.textContent !== e.name) nm.textContent = e.name;
+      var sub = card.querySelector(".enemy-sub");
+      var subTxt = "Hostile · (" + e.x + ", " + e.y + ")";
+      if (sub && sub.textContent !== subTxt) sub.textContent = subTxt;
+      var pct = e.max > 0 ? Math.max(0, Math.min(100, Math.round(100 * e.hp / e.max))) : 0;
+      var fill = card.querySelector(".enemy-hpfill");
+      if (fill) fill.style.width = pct + "%";
+      var word = enemyStateWord(e);
+      var state = card.querySelector(".enemy-state");
+      var stateTxt = word + " · " + e.hp + " / " + e.max + " HP";
+      if (state && state.textContent !== stateTxt) state.textContent = stateTxt;
+      var dist = card.querySelector(".enemy-dist");
+      if (dist && dist.textContent !== word) dist.textContent = word;
+    }
+    for (var k2 in emap) { if (!keep[k2]) emap[k2].remove(); }
+    var hasReal = enemies.querySelector(".enemy-card") != null;
+    var empty = enemies.querySelector(".jr-empty");
+    if (!hasReal && !empty) enemies.appendChild(htmlToEl('<div class="jr-empty">No hostiles visible on explored tiles.</div>'));
+    if (hasReal && empty) empty.remove();
+  }
+  var interHost = document.getElementById("tacInteract");
+  if (interHost) {
+    var imap = {};
+    interHost.querySelectorAll(".interact-card[data-key]").forEach(function (el) { imap[el.getAttribute("data-key")] = el; });
+    var ikeep = {};
+    function syncInter(key, html, update) {
+      ikeep[key] = true;
+      var card = imap[key];
+      if (!card) {
+        card = htmlToEl(html);
+        if (card) interHost.appendChild(card);
+      }
+      if (card && update) update(card);
+    }
+    D.doors.forEach(function (d) {
+      syncInter("door:" + d.id, doorCardHTML(d), function (card) {
+        card.setAttribute("data-msg", d.name + (d.locked ? " — Locked" : "") + (d.open ? " — Open" : " — Closed"));
+        var nm = card.querySelector(".interact-name");
+        if (nm && nm.textContent !== d.name) nm.textContent = d.name;
+        var chip = card.querySelector(".chip");
+        if (chip) {
+          var cls = "chip " + (d.locked ? "red" : (d.open ? "green" : "gold"));
+          var txt = d.locked ? "Locked" : (d.open ? "Open" : "Closed");
+          if (chip.className !== cls) chip.className = cls;
+          if (chip.textContent !== txt) chip.textContent = txt;
+        }
+      });
+    });
+    D.containers.forEach(function (c) {
+      syncInter("container:" + c.id, containerCardHTML(c), function (card) {
+        card.setAttribute("data-msg", c.name + " — " + c.kind);
+        var nm = card.querySelector(".interact-name");
+        if (nm && nm.textContent !== c.name) nm.textContent = c.name;
+      });
+    });
+    for (var ik in imap) { if (!ikeep[ik]) imap[ik].remove(); }
+    var hasI = interHost.querySelector(".interact-card") != null;
+    var emptyI = interHost.querySelector(".jr-empty");
+    if (!hasI && !emptyI) interHost.appendChild(htmlToEl('<div class="jr-empty">No doors or containers visible on explored tiles.</div>'));
+    if (hasI && emptyI) emptyI.remove();
+  }
+  setText("tacEnemyCount", plural(D.enemies.length, "hostile") + " · explored tiles");
+  setText("tacInteractCount", plural(D.doors.length, "door") + " · " + plural(D.containers.length, "container"));
+  var tl = targetingLive();
+  var deck = document.getElementById("tacDeck");
+  if (deck) {
+    deck.querySelectorAll(".action-tile").forEach(function (el) {
+      var key = el.getAttribute("data-id") || el.getAttribute("data-resref");
+      el.classList.toggle("active", !!(S.actionActive === key || (key && tl && tl.resref === key)));
+    });
+  }
+  setText("tacDeckState", m.cls + " " + m.lvl + (s.paused ? " · PAUSED" : " · LIVE"));
+  var sage = document.getElementById("tacSage");
+  if (sage) {
+    sage.classList.toggle("paused", !!s.paused);
+    sage.setAttribute("data-msg", s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)");
+  }
+  setText("tacSageMain", s.paused ? "Resume Time" : "Pause Time");
+  setText("tacSageSub", s.paused ? "PAUSED · ON TV" : "LIVE · ON TV");
+  var log = s.combat_log || [];
+  setText("tacLogCount", plural(log.length, "entry", "entries"));
+  var logEl = document.getElementById("logLines");
+  var sig = logLinesSig(log);
+  if (logEl && last.tacLog !== sig) {
+    last.tacLog = sig;
+    logEl.innerHTML = logLinesHTML(log);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+}
+function tacticsDeckMemberSig(m) {
+  return [m.idx, m.id, m.full, m.cls, m.lvl,
+    spellsOf(m).filter(function (sp) { return (sp.castable || 0) > 0 && sp.targeted !== false; }).slice(0, 3).map(function (sp) { return [sp.list, sp.level, sp.resref, sp.name, sp.icon, sp.castable, sp.memorized].join("/"); }).join(","),
+    equippedItems(m).filter(function (it) { return it.slot >= 43 || it.slot === 9; }).slice(0, 3).map(function (it) { return [it.slot, it.resref, it.name, it.icon].join("/"); }).join(","),
+    (m.inventory || []).filter(isUsableItem).slice(0, 3).map(function (it) { return [it.slot, it.resref, it.name, it.icon].join("/"); }).join(",")].join("|");
+}
+function tacticsFp() { return tacticsDeckMemberSig(member()); }
 
 // ---- JOURNAL ----
 function journalKey(e, i) { return (e.chapter || 0) + ":" + (e.strref || 0) + ":" + i; }
@@ -1758,9 +2102,9 @@ function menuHTML() {
 )HTML" + R"HTML(    + '<div class="field-row"><span class="field-lbl">Screen</span><div class="field-val">' + esc(screenValue) + '</div></div>'
     + '</div>'
     + '<div class="mcard"><h4>Live Telemetry</h4><div class="tel-row">'
-    + '<div class="tel-badge"><div class="tb-k">Snapshot HTTP</div><div class="tb-v num"><span class="dot ' + (S.lastError ? "r" : "g") + '"></span><span class="tb-t">/api/snapshot · 4 Hz' + (S.lastError ? " · " + esc(S.lastError) : " · live") + '</span></div></div>'
-    + '<div class="tel-badge"><div class="tb-k">Pad UDP · 60 Hz</div><div class="tb-v num"><span class="dot ' + pad.dot + '"></span><span class="tb-t">' + esc(pad.text) + '</span></div></div>'
-    + '<div class="tel-badge"><div class="tb-k">Targeting Handoff</div><div class="tb-v num"><span class="dot ' + (target ? "a" : "g") + '"></span><span class="tb-t">' + (target ? "Armed · " + esc(target.name) : "Idle · ready") + '</span></div></div>'
+    + '<div class="tel-badge"><div class="tb-k">Snapshot HTTP</div><div class="tb-v num"><span class="dot ' + (S.lastError ? "r" : "g") + '" id="menuHttpDot"></span><span class="tb-t" id="menuHttpText">/api/snapshot · 4 Hz' + (S.lastError ? " · " + esc(S.lastError) : " · live") + '</span></div></div>'
+    + '<div class="tel-badge"><div class="tb-k">Pad UDP · 60 Hz</div><div class="tb-v num"><span class="dot ' + pad.dot + '" id="menuPadDot"></span><span class="tb-t" id="menuPadText">' + esc(pad.text) + '</span></div></div>'
+    + '<div class="tel-badge"><div class="tb-k">Targeting Handoff</div><div class="tb-v num"><span class="dot ' + (target ? "a" : "g") + '" id="menuTargetDot"></span><span class="tb-t" id="menuTargetText">' + (target ? "Armed · " + esc(target.name) : "Idle · ready") + '</span></div></div>'
     + '</div></div>'
     + '<div class="mcard"><h4>Capabilities</h4>'
     + '<div class="cap-row"><span class="ck">targeting (arm / cancel on TV)</span><span class="chip green">' + (c.targeting ? "enabled" : "off") + '</span></div>'
@@ -1798,7 +2142,7 @@ function menuHTML() {
 }
 
 // ---- ASSEMBLY ----
-var last = { screenClass: null, stripBase: null, stripActive: null, main: null, banner: null, conn: null, toast: null };
+var last = { screenClass: null, stripBase: null, stripActive: null, main: null, mainView: null, mainFp: null, tacLog: null, banner: null, conn: null, toast: null };
 
 function mountShell(host) {
   host.innerHTML = '<div class="screen" id="screen">'
@@ -1817,29 +2161,66 @@ function mountShell(host) {
   last.stripBase = null;
   last.stripActive = null;
   last.main = null;
+  last.mainView = null;
+  last.mainFp = null;
+  last.tacLog = null;
   last.banner = null;
   last.conn = null;
   last.toast = null;
 }
-
+)HTML" + R"HTML(function stripStructureKey() {
+  return D.party.map(function (m) { return [m.idx, m.id, m.present ? 1 : 0, m.portrait].join("/"); }).join("~");
+}
+function syncStrip() {
+  var host = document.getElementById("stripHost");
+  if (!host) return;
+  var strip = host.querySelector(".strip");
+  if (!strip) return;
+  var sub = document.getElementById("stripSub");
+  if (sub) { var subTxt = stripSubText(); if (sub.textContent !== subTxt) sub.textContent = subTxt; }
+  D.party.forEach(function (m, i) {
+    var card = strip.querySelector('.member[data-idx="' + i + '"]');
+    if (!card) return;
+    card.classList.toggle("active", i === S.active);
+    card.setAttribute("title", "Inspect " + m.full);
+    var nm = card.querySelector('[data-f="name"]');
+    if (nm && nm.textContent !== m.name) nm.textContent = m.name;
+    var cs = card.querySelector('[data-f="cls"]');
+    if (cs && cs.textContent !== m.cls) cs.textContent = m.cls;
+    var lv = card.querySelector('[data-f="lvl"]');
+    var lvTxt = "LV " + m.lvl;
+    if (lv && lv.textContent !== lvTxt) lv.textContent = lvTxt;
+    var hp = card.querySelector('[data-f="hp"]');
+    if (hp && hp.textContent !== String(m.hp)) hp.textContent = String(m.hp);
+    var mx = card.querySelector('[data-f="maxhp"]');
+    if (mx && mx.textContent !== String(m.max)) mx.textContent = String(m.max);
+    var fill = card.querySelector('[data-f="hpfill"]');
+    if (fill) {
+      var pct = m.max > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.max))) : 0;
+      fill.style.width = pct + "%";
+      var fc = "m-hpfill " + hpClass(m);
+      if (fill.className !== fc) fill.className = fc;
+    }
+    var st = card.querySelector('[data-f="status"]');
+    var sig = effectSig(m);
+    if (st && st.getAttribute("data-sig") !== sig) {
+      st.setAttribute("data-sig", sig);
+      st.innerHTML = statusIconsHTML(m);
+    }
+  });
+}
 function updateStrip(nostrip) {
   var stripHost = document.getElementById("stripHost");
   if (!stripHost) return;
-  if (nostrip) {
-    if (last.stripBase !== "__hidden") { stripHost.innerHTML = ""; last.stripBase = "__hidden"; last.stripActive = null; }
-    return;
-  }
-  var base = stripHTML(-1);
-  if (base !== last.stripBase) {
+  stripHost.style.display = nostrip ? "none" : "";
+  if (nostrip) return;
+  var sk = stripStructureKey();
+  if (last.stripBase !== sk || !stripHost.querySelector(".strip")) {
     stripHost.innerHTML = stripHTML(S.active);
-    last.stripBase = base;
-    last.stripActive = S.active;
-  } else if (last.stripActive !== S.active) {
-    stripHost.querySelectorAll(".member").forEach(function (el) {
-      el.classList.toggle("active", Number(el.getAttribute("data-idx")) === S.active);
-    });
+    last.stripBase = sk;
     last.stripActive = S.active;
   }
+  syncStrip();
 }
 
 function updateDock(view) {
@@ -1859,13 +2240,77 @@ function viewInnerHTML(view) {
   if (view === "journal") return journalHTML();
   return menuHTML();
 }
+)HTML" + R"HTML(function stableMember(m) {
+  return {
+    idx: m.idx, id: m.id, present: m.present, name: m.name, full: m.full, cls: m.cls, race: m.race,
+    lvl: m.lvl, hp: m.hp, max: m.max, xp: m.xp, gold: m.gold, ac: m.ac, bab: m.bab,
+    saves: m.saves, abilities: m.abilities, encumbrance: m.encumbrance, portrait: m.portrait,
+    effects: m.effects, inventory: m.inventory, spells: m.spells, skills: m.skills
+  };
+}
+function targetingKey() {
+  var t = targetingLive();
+  if (!t) return "";
+  return [t.kind || "", t.name || "", t.sub || "", t.resref || "", t.iconName || "", t.member === undefined ? "" : t.member].join("|");
+}
+function partyFp() {
+  var s = SNAPSHOT || {};
+  return [S.active, S.partyTab, JSON.stringify(stableMember(member())), s.gold || 0].join("~");
+}
+function gearFp() {
+  var s = SNAPSHOT || {};
+  return [S.active, S.gearSel, S.gearFilter, JSON.stringify(stableMember(member())), s.gold || 0, canTarget() ? 1 : 0].join("~");
+}
+function spellsFp() {
+  var m = member();
+  var casters = D.party.filter(function (p) { return spellsOf(p).length > 0; }).map(function (p) { return [p.idx, p.id, p.name, p.cls, p.lvl].join("/"); }).join(",");
+  return [S.active, S.spellList, S.spellLevel, S.spellSel, JSON.stringify(stableMember(m)), casters, canTarget() ? 1 : 0, targetingKey()].join("~");
+}
+function journalFp() {
+  return [JSON.stringify((SNAPSHOT && SNAPSHOT.journal) || []), areaName(), S.journalFilter, S.journalSel, S.journalSearch].join("~");
+}
+function menuFp() {
+  var s = SNAPSHOT || {};
+  return [s.screen || "", s.area || "", s.world_active ? 1 : 0, s.screen ? "" : (s.world_active ? "world" : "menu"),
+    S.lastError || "", JSON.stringify(caps()), targetingKey(), window.Iwd2Shell ? 1 : 0].join("~");
+}
+function viewFingerprint(view) {
+  if (view === "map") return mapFp();
+  if (view === "tactics") return tacticsFp();
+  if (view === "party") return partyFp();
+  if (view === "gear") return gearFp();
+  if (view === "spells") return spellsFp();
+  if (view === "journal") return journalFp();
+  return menuFp();
+}
+function syncPartyLive() {
+  var m = member();
+  setText("pvPos", m.x + ", " + m.y);
+  setText("pvFacing", m.facing);
+  setText("pvMorale", m.morale);
+}
+function syncMenuLive() {
+  var target = targetingLive();
+  var err = S.lastError;
+  var httpDot = document.getElementById("menuHttpDot");
+  if (httpDot) httpDot.className = "dot " + (err ? "r" : "g");
+  setText("menuHttpText", "/api/snapshot · 4 Hz" + (err ? " · " + err : " · live"));
+  var pad = padStatusInfo();
+  var padDot = document.getElementById("menuPadDot");
+  if (padDot) padDot.className = "dot " + pad.dot;
+  setText("menuPadText", pad.text);
+  var tDot = document.getElementById("menuTargetDot");
+  if (tDot) tDot.className = "dot " + (target ? "a" : "g");
+  setText("menuTargetText", target ? "Armed · " + target.name : "Idle · ready");
+}
+function liveSync(view) {
+  if (view === "map") syncMapView();
+  else if (view === "party") syncPartyLive();
+  else if (view === "tactics") syncTacticsLive();
+  else if (view === "menu") syncMenuLive();
+}
 
-function updateMain(view) {
-  var mainHost = document.getElementById("mainHost");
-  if (!mainHost) return;
-  var html = viewInnerHTML(view);
-  if (html === last.main) return;
-  last.main = html;
+function mountMainHTML(mainHost, html) {
   var scrolls = {};
   mainHost.querySelectorAll("[data-keep]").forEach(function (el) { scrolls[el.getAttribute("data-keep")] = el.scrollTop; });
   var focusId = document.activeElement && document.activeElement.id;
@@ -1881,6 +2326,22 @@ function updateMain(view) {
     var el = document.getElementById(focusId);
     if (el) { el.focus(); try { if (focusSel !== null && el.setSelectionRange) el.setSelectionRange(focusSel, focusSel); } catch (e) {} }
   }
+}
+function updateMain(view) {
+  var mainHost = document.getElementById("mainHost");
+  if (!mainHost) return;
+  var fp = viewFingerprint(view);
+  if (last.mainView === view && last.mainFp === fp && mainHost.firstElementChild) {
+    liveSync(view);
+    return;
+  }
+  var html = viewInnerHTML(view);
+  last.mainView = view;
+  last.mainFp = viewFingerprint(view);
+  last.main = html;
+  last.tacLog = null;
+  mountMainHTML(mainHost, html);
+  liveSync(view);
 }
 
 function updateConn() {

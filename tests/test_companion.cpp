@@ -15,6 +15,7 @@
 #include "CScreenOptions.h"
 #include "CScreenWorld.h"
 #include "CResMosaic.h"
+#include "CVisibility.h"
 #include "CVidMosaic.h"
 #include "CompanionTargeting.h"
 #include "engine_world.h"
@@ -1186,6 +1187,17 @@ TEST_CASE("companion: the Web App is the live seven-view real-asset app", "[comp
     CHECK(html.find("TV-side · P4c") == std::string::npos);
     CHECK(html.find("clip-path:ellipse(46% 45% at 50% 50%)") != std::string::npos);
     CHECK(html.find("<span class=\"pk\">X</span>") != std::string::npos);
+    // Live Fog-of-War + zero-blink movement contract: offscreen map preload,
+    // in-place map markers/strip patches and movement-independent fingerprints.
+    CHECK(html.find("new Image()") != std::string::npos);
+    CHECK(html.find("pre.onload") != std::string::npos);
+    CHECK(html.find("&v=") != std::string::npos);
+    CHECK(html.find("function syncMapView") != std::string::npos);
+    CHECK(html.find("function syncStrip") != std::string::npos);
+    CHECK(html.find("function syncTacticsLive") != std::string::npos);
+    CHECK(html.find("function viewFingerprint") != std::string::npos);
+    CHECK(html.find("data-f=\"hpfill\"") != std::string::npos);
+    CHECK(html.find("map-token") != std::string::npos);
 }
 
 TEST_CASE("companion: the snapshot JSON carries P4a-UI world and member fields", "[companion]")
@@ -1268,11 +1280,13 @@ TEST_CASE("companion: /api/asset requests parse, cache keys separate types and H
     CHECK(request.frame == 22);
     REQUIRE(ParseAssetRequest("name=2MHUM2_L&type=bmp", &request, &error));
     CHECK(request.type == "bmp");
-    REQUIRE(ParseAssetRequest("type=map&name=AR1000", &request, &error));
+    REQUIRE(ParseAssetRequest("type=map&name=AR1000&v=42", &request, &error));
     CHECK(request.type == "map");
     CHECK(request.name == "AR1000");
+    CHECK(request.version == 42);
     REQUIRE(ParseAssetRequest("type=map", &request, &error));
     CHECK(request.name.empty());
+    CHECK_FALSE(ParseAssetRequest("type=map&name=AR1000&v=-1", &request, &error));
     CHECK_FALSE(ParseAssetRequest("", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=../x", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=png", &request, &error));
@@ -1315,6 +1329,14 @@ TEST_CASE("companion: /api/asset requests parse, cache keys separate types and H
     mos.hasCrop = false;
     mos.cropX = mos.cropY = mos.cropW = mos.cropH = 0;
     CHECK(AssetCacheKey(mos, false) != baseKey);
+    AssetRequest mapOne;
+    mapOne.type = "map";
+    mapOne.name = "AR1000";
+    mapOne.version = 1;
+    AssetRequest mapTwo = mapOne;
+    mapTwo.version = 2;
+    CHECK(AssetCacheKey(mapOne, false).find("_map_v1") != std::string::npos);
+    CHECK(AssetCacheKey(mapOne, false) != AssetCacheKey(mapTwo, false));
 
     // Replay is 503 for every asset type, before any lookup runs.
     HttpRequest asset;
@@ -1336,6 +1358,27 @@ TEST_CASE("companion: /api/asset requests parse, cache keys separate types and H
     const std::string bad = HandleHttpRequest(asset, "secret", "{}", false, lookup);
     CHECK(StartsWith(bad, "HTTP/1.1 400 Bad Request\r\n"));
     CHECK_FALSE(called);
+}
+
+TEST_CASE("companion: map assets are no-store while static assets cache for an hour", "[companion]")
+{
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + "body";
+    const AssetLookup lookup = [&](const AssetRequest&) -> AssetResponse { return { 200, png, "" }; };
+    HttpRequest asset;
+    asset.method = "GET";
+    asset.path = "/api/asset";
+    asset.token = "secret";
+    for (const char* query : { "type=mos&name=GUIREC08&crop=0,0,2,2", "type=bam&name=GUIBTACT&frame=12", "type=bmp&name=2MHUM2_L" }) {
+        asset.query = query;
+        const std::string response = HandleHttpRequest(asset, "secret", "{}", false, lookup);
+        CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+        CHECK(response.find("Cache-Control: public, max-age=3600") != std::string::npos);
+    }
+    asset.query = "type=map&name=AR1000&v=42";
+    const std::string response = HandleHttpRequest(asset, "secret", "{}", false, lookup);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("Cache-Control: no-store") != std::string::npos);
+    CHECK(response.find("max-age") == std::string::npos);
 }
 
 TEST_CASE("companion: the read side reports spellbook spells and icon cells", "[companion][data]")
@@ -1694,4 +1737,121 @@ TEST_CASE("companion: BMP portraits and the area map decode, the map needs the w
     g_pBaldurChitin->pActiveEngine = g_pBaldurChitin->m_pEngineOptions;
     CHECK_FALSE(DecodeAssetRequestTest(map, &png));
     g_pBaldurChitin->pActiveEngine = previous;
+}
+
+TEST_CASE("companion: the map follows live explored tiles and ignores a stale disk cache", "[companion][data]")
+{
+    if (engine_world::DataDir() == nullptr) {
+        SKIP("[iwd2r-skip] IWD2_DATA unset");
+    }
+    platform::ui_pack::SetFolder("");
+    CompanionGuard guard;
+    std::string error;
+    REQUIRE(engine_world::StartEngine(error));
+    INFO(error);
+    engine_world::FramePump pump;
+    std::vector<BYTE> cre = engine_world::FinishedCharacter();
+    if (cre.empty()) {
+        SKIP("[iwd2r-skip] no CHR V2.2 file in the Characters folder");
+    }
+    REQUIRE(engine_world::NewGameInStartArea(cre) != NULL);
+    Snapshot snapshot;
+    REQUIRE(ReadSnapshotTest(&snapshot));
+    CInfGame* game = g_pBaldurChitin->GetObjectGame();
+    REQUIRE(game != NULL);
+    REQUIRE(game->m_visibleArea < CINFGAME_MAX_AREAS);
+    CGameArea* area = game->m_gameAreas[game->m_visibleArea];
+    REQUIRE(area != NULL);
+    CVisibilityMap& visibility = area->m_visibility;
+    REQUIRE(visibility.m_pMap != NULL);
+    REQUIRE(visibility.m_nWidth > 0);
+    REQUIRE(visibility.m_nMapSize > visibility.m_nWidth + 2);
+    LONG tile = -1;
+    for (LONG i = 0; i + visibility.m_nWidth + 2 < visibility.m_nMapSize; ++i) {
+        if ((visibility.m_pMap[i] & CVisibilityMap::EXPLORED_FLAG) == 0
+            && (visibility.GetSubTileCode(i) & 0xF) == 15) {
+            tile = i;
+            break;
+        }
+    }
+    REQUIRE(tile >= 0);
+    const BYTE saved = visibility.m_pMap[tile];
+    AssetRequest map;
+    map.type = "map";
+    map.name = snapshot.area;
+    std::vector<unsigned char> before;
+    REQUIRE(DecodeAssetRequestTest(map, &before));
+    // Reveal one unexplored tile: the snapshot's explored count increments
+    // and the cached map PNG must be recomputed from the live mask.
+    visibility.m_pMap[tile] |= CVisibilityMap::EXPLORED_FLAG;
+    Snapshot explored;
+    REQUIRE(ReadSnapshotTest(&explored));
+    CHECK(explored.exploredCount == snapshot.exploredCount + 1);
+    std::vector<unsigned char> after;
+    REQUIRE(DecodeAssetRequestTest(map, &after));
+    CHECK(after != before);
+    std::vector<uint32_t> pxBefore;
+    std::vector<uint32_t> pxAfter;
+    int w1 = 0, h1 = 0, w2 = 0, h2 = 0;
+    REQUIRE(platform::ReadPng(before, &pxBefore, &w1, &h1));
+    REQUIRE(platform::ReadPng(after, &pxAfter, &w2, &h2));
+    REQUIRE(w1 == w2);
+    REQUIRE(h1 == h2);
+    REQUIRE(pxBefore.size() == pxAfter.size());
+    size_t darkBefore = 0;
+    size_t darkAfter = 0;
+    for (size_t i = 0; i < pxBefore.size(); ++i) {
+        if ((pxBefore[i] & 0xFFFFFFu) == 0x030103u) ++darkBefore;
+        if ((pxAfter[i] & 0xFFFFFFu) == 0x030103u) ++darkAfter;
+    }
+    CHECK(darkAfter < darkBefore);
+    visibility.m_pMap[tile] = saved;
+
+    // A stale v3_<AREA>_map.png on disk must never be served, and a map
+    // request must not write another map PNG into the disk cache.
+    const std::string cacheDir = UniqueTempDir("map_cache");
+    std::filesystem::create_directories(cacheDir);
+    const std::string stalePath = (std::filesystem::path(cacheDir) / ("v3_" + snapshot.area + "_map.png")).string();
+    {
+        std::ofstream out(stalePath, std::ios::binary);
+        REQUIRE(out);
+        out << "STALE-MAP-PNG";
+    }
+    SetCacheDir(cacheDir);
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    Pump();
+    const int assetPort = Port();
+    const std::string assetToken = Token();
+    std::string assetResponse;
+    std::atomic<bool> assetDone { false };
+    std::thread assetClient([&] {
+        assetResponse = HttpGet(assetPort, "/api/asset?t=" + assetToken + "&type=map&name=" + snapshot.area + "&v=" + std::to_string(snapshot.exploredCount));
+        assetDone.store(true);
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!assetDone.load() && std::chrono::steady_clock::now() < deadline) {
+        Pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    assetClient.join();
+    REQUIRE(assetDone.load());
+    CHECK(StartsWith(assetResponse, "HTTP/1.1 200 OK\r\n"));
+    CHECK(assetResponse.find("Cache-Control: no-store") != std::string::npos);
+    CHECK(assetResponse.find("max-age") == std::string::npos);
+    CHECK(assetResponse.find(std::string("\x89PNG\r\n\x1a\n", 8)) != std::string::npos);
+    CHECK(assetResponse.find("STALE-MAP-PNG") == std::string::npos);
+    int files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(cacheDir)) {
+        if (entry.is_regular_file()) {
+            const std::string name = entry.path().filename().string();
+            if (name.find("_map") != std::string::npos) ++files;
+        }
+    }
+    CHECK(files == 1); // only the stale file we planted remains
+    SetEnabled(false);
+    SetCacheDir("");
+    std::error_code ec;
+    std::filesystem::remove_all(cacheDir, ec);
 }

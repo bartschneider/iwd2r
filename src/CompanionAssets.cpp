@@ -503,42 +503,103 @@ void ApplyMask(Image* image, const std::string& mask)
 // Area map + real Fog of War
 // ---------------------------------------------------------------------------
 
-bool DecodeMapImage(Image* out)
-{
-    if (!g_pBaldurChitin || !g_pChitin)
-        return false;
-    CBaldurChitin* chitin = g_pBaldurChitin;
-    CBaldurEngine* world = chitin->m_pEngineWorld;
-    if (!world || chitin->GetActiveEngine() != world)
-        return false;
-    CInfGame* game = chitin->m_pObjectGame;
-    if (!game || game->m_visibleArea >= CINFGAME_MAX_AREAS)
-        return false;
-    CGameArea* area = game->m_gameAreas[game->m_visibleArea];
-    if (!area)
-        return false;
-
-    CResRef mapRef = area->m_pResWED ? area->m_pResWED->GetResRef() : area->m_resRef;
-    const CString refText = mapRef.GetResRefStr();
-    std::string mapName(static_cast<const char*>(refText));
-    if ((area->m_header.m_areaType & 0x40) != 0 && !mapName.empty() && mapName.back() == 'N')
-        mapName.pop_back();
-    if (mapName.empty())
-        return false;
-
+// Unmasked minimap RGB, decoded once per area (two entries cover a quick
+// area hop without unbounded memory). Only the live Fog-of-War overlay is
+// recomputed on each request, never the base mosaic.
+struct MapBaseEntry {
+    std::string name;
     MosaicImage mosaic;
-    if (!DecodeMosaicImage(mapName, &mosaic))
-        return false;
+};
+std::vector<MapBaseEntry> g_mapBases;
 
+const MosaicImage* GetMapBase(const std::string& mapName)
+{
+    for (const MapBaseEntry& entry : g_mapBases) {
+        if (entry.name == mapName)
+            return &entry.mosaic;
+    }
+    MapBaseEntry entry;
+    entry.name = mapName;
+    if (!DecodeMosaicImage(mapName, &entry.mosaic))
+        return nullptr;
+    if (g_mapBases.size() >= 2)
+        g_mapBases.erase(g_mapBases.begin());
+    g_mapBases.push_back(std::move(entry));
+    return &g_mapBases.back().mosaic;
+}
+
+struct MapCacheKey {
+    std::string mapName;
+    uintptr_t area = 0;
+    uint64_t explored = 0;
+    int visWidth = 0;
+    int visHeight = 0;
+    bool hd = false;
+    bool operator==(const MapCacheKey& other) const
+    {
+        return mapName == other.mapName && area == other.area && explored == other.explored
+            && visWidth == other.visWidth && visHeight == other.visHeight && hd == other.hd;
+    }
+};
+
+MapCacheKey g_mapResultKey;
+bool g_mapResultValid = false;
+std::vector<unsigned char> g_mapResultPng;
+
+uint64_t ExploredHash(const CVisibilityMap& visibility)
+{
+    uint64_t hash = 1469598103934665603ull;
+    auto mix = [&hash](uint64_t value) {
+        hash ^= value;
+        hash *= 1099511628211ull;
+    };
+    mix(static_cast<uint64_t>(visibility.m_nWidth));
+    mix(static_cast<uint64_t>(visibility.m_nHeight));
+    for (LONG i = 0; i < visibility.m_nMapSize; ++i)
+        mix((visibility.m_pMap[i] & CVisibilityMap::EXPLORED_FLAG) ? 1ull : 0ull);
+    return hash;
+}
+
+bool DecodeMapPng(const std::string& mapName, CGameArea* area, std::vector<unsigned char>* png)
+{
+    if (!png || !area)
+        return false;
     CVisibilityMap& visibility = area->m_visibility;
-    if (!visibility.m_pMap || visibility.m_nWidth <= 0 || visibility.m_nHeight <= 0)
+    if (!visibility.m_pMap || visibility.m_nWidth <= 0 || visibility.m_nHeight <= 0 || visibility.m_nMapSize <= 0)
         return false;
 
-    const int baseW = mosaic.baseWidth;
-    const int baseH = mosaic.baseHeight;
+    const bool hd = platform::ui_pack::Available()
+        && platform::ui_pack::Has(platform::ui_pack::Kind::Mosaic, mapName);
+    MapCacheKey probe;
+    probe.mapName = mapName;
+    probe.area = reinterpret_cast<uintptr_t>(area);
+    probe.visWidth = visibility.m_nWidth;
+    probe.visHeight = visibility.m_nHeight;
+    probe.hd = hd;
+    {
+        CSingleLock mapLock(&visibility.m_critSect, TRUE);
+        probe.explored = ExploredHash(visibility);
+    }
+    if (g_mapResultValid && g_mapResultKey == probe && !g_mapResultPng.empty()) {
+        *png = g_mapResultPng;
+        return true;
+    }
+
+    const MosaicImage* base = GetMapBase(mapName);
+    if (!base)
+        return false;
+    const int baseW = base->baseWidth;
+    const int baseH = base->baseHeight;
+    if (baseW <= 0 || baseH <= 0)
+        return false;
+
+    MapCacheKey key = probe;
     std::vector<unsigned char> black(static_cast<size_t>(baseW) * static_cast<size_t>(baseH), 1);
     {
         CSingleLock mapLock(&visibility.m_critSect, TRUE);
+        // Re-hash under the same lock that snapshots the mask, so the cached
+        // PNG always matches the explored bits it was built from.
+        key.explored = ExploredHash(visibility);
         for (int y = 0; y < baseH; ++y) {
             for (int x = 0; x < baseW; ++x) {
                 const int tileX = x / 4;
@@ -575,27 +636,62 @@ bool DecodeMapImage(Image* out)
             }
         }
     }
-    const int scale = mosaic.scale > 0 ? mosaic.scale : 1;
-    for (int y = 0; y < mosaic.image.height; ++y) {
+
+    Image image = base->image;
+    const int scale = base->scale > 0 ? base->scale : 1;
+    for (int y = 0; y < image.height; ++y) {
         const int by = y / scale;
         if (by >= baseH)
             continue;
-        for (int x = 0; x < mosaic.image.width; ++x) {
+        for (int x = 0; x < image.width; ++x) {
             const int bx = x / scale;
             if (bx >= baseW)
                 continue;
             if (black[static_cast<size_t>(by) * static_cast<size_t>(baseW) + static_cast<size_t>(bx)])
-                mosaic.image.argb[static_cast<size_t>(y) * static_cast<size_t>(mosaic.image.width) + static_cast<size_t>(x)] = 0xFF030103u;
+                image.argb[static_cast<size_t>(y) * static_cast<size_t>(image.width) + static_cast<size_t>(x)] = 0xFF030103u;
         }
     }
-    *out = std::move(mosaic.image);
+    std::vector<unsigned char> encoded;
+    if (!EncodeImage(image, &encoded) || encoded.empty())
+        return false;
+    g_mapResultKey = key;
+    g_mapResultPng = std::move(encoded);
+    g_mapResultValid = true;
+    *png = g_mapResultPng;
     return true;
+}
+
+bool DecodeMapRequest(std::vector<unsigned char>* png)
+{
+    if (!png || !g_pBaldurChitin || !g_pChitin)
+        return false;
+    CBaldurChitin* chitin = g_pBaldurChitin;
+    CBaldurEngine* world = chitin->m_pEngineWorld;
+    if (!world || chitin->GetActiveEngine() != world)
+        return false;
+    CInfGame* game = chitin->m_pObjectGame;
+    if (!game || game->m_visibleArea >= CINFGAME_MAX_AREAS)
+        return false;
+    CGameArea* area = game->m_gameAreas[game->m_visibleArea];
+    if (!area)
+        return false;
+
+    CResRef mapRef = area->m_pResWED ? area->m_pResWED->GetResRef() : area->m_resRef;
+    const CString refText = mapRef.GetResRefStr();
+    std::string mapName(static_cast<const char*>(refText));
+    if ((area->m_header.m_areaType & 0x40) != 0 && !mapName.empty() && mapName.back() == 'N')
+        mapName.pop_back();
+    if (mapName.empty())
+        return false;
+    return DecodeMapPng(mapName, area, png);
 }
 
 bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector<unsigned char>* png)
 {
     if (!png)
         return false;
+    if (request.type == "map")
+        return DecodeMapRequest(png);
     Image image;
     if (request.type == "mos") {
         MosaicImage mosaic;
@@ -612,9 +708,6 @@ bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector
         ApplyMask(&image, request.mask);
     } else if (request.type == "bmp") {
         if (!DecodePortraitImage(request.name, &image))
-            return false;
-    } else if (request.type == "map") {
-        if (!DecodeMapImage(&image))
             return false;
     } else {
         if (!DecodeBamImage(request, &image))

@@ -238,10 +238,11 @@ bool ParseHttpRequest(const std::string& head, HttpRequest* out);
 bool TokenMatches(const std::string& expected, const std::string& provided);
 
 // A full HTTP/1.1 response with Content-Length, Connection: close and
-// Cache-Control: no-store. A HEAD request gets the headers with no body.
+// Cache-Control: no-store by default (static /api/asset responses may pass
+// "public, max-age=3600"). A HEAD request gets the headers with no body.
 // allow is the Allow header a 405 carries.
 std::string BuildHttpResponse(int status, const char* contentType, const std::string& body, bool headOnly,
-    const char* allow = "GET, HEAD");
+    const char* allow = "GET, HEAD", const char* cacheControl = nullptr);
 
 // A resource name from /api/asset?name=: 1..8 letters, digits or underscores,
 // upper-cased (the engine's RESREF_SIZE). False for anything else.
@@ -252,10 +253,11 @@ bool NormalizeAssetName(const std::string& raw, std::string* name);
 //   type=mos &crop=x,y,w,h &mask=oval|circle  one MOS crop (1x coordinates;
 //                                              multiplied by 4 with the HD .HDM)
 //   type=bmp                              a portrait (HD 420x660 preferred)
-//   type=map                              the current area map + real fog of war
+//   type=map &v=<explored>                the current area map + real fog of war
 // name is normalized upper-case except for type=map where it is optional (the
 // active area is used; the Web App passes the area code so cached maps stay
-// per-area). Pure.
+// per-area). version is the optional &v=<explored> cache-buster the Web App
+// sends on map requests. Pure.
 struct AssetRequest {
     std::string name;
     std::string type = "bam";
@@ -266,6 +268,7 @@ struct AssetRequest {
     int cropW = 0;
     int cropH = 0;
     std::string mask; // "", "oval" or "circle"
+    int version = 0; // optional &v=<explored> map cache-buster
 };
 bool ParseAssetRequest(const std::string& query, AssetRequest* request, std::string* error);
 
