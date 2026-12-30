@@ -229,4 +229,134 @@ bool LoopbackExchange(int port, const std::string& request, std::string* respons
     return true;
 }
 
+namespace {
+
+    bool BindUdp(int port, bool loopback, UdpSocket* socket, int* boundPort)
+    {
+        if (!socket || port < 0 || port > 65535)
+            return false;
+        socket->socket = kInvalid;
+        if (!EnsureWinsock())
+            return false;
+        const Native s = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (s == kNone)
+            return false;
+        int one = 1;
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&one), sizeof(one));
+        sockaddr_in address;
+        std::memset(&address, 0, sizeof(address));
+        address.sin_family = AF_INET;
+        address.sin_port = htons(static_cast<unsigned short>(port));
+        address.sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
+        if (bind(s, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+            CloseNative(s);
+            return false;
+        }
+        sockaddr_in bound;
+        std::memset(&bound, 0, sizeof(bound));
+#ifdef _WIN32
+        int boundLength = sizeof(bound);
+#else
+        socklen_t boundLength = sizeof(bound);
+#endif
+        if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &boundLength) == 0 && boundPort)
+            *boundPort = ntohs(bound.sin_port);
+        socket->socket = HandleOf(s);
+        return true;
+    }
+
+    bool ResolveLoopback(int port, sockaddr_in* address)
+    {
+        if (!address || port < 1 || port > 65535)
+            return false;
+        std::memset(address, 0, sizeof(*address));
+        address->sin_family = AF_INET;
+        address->sin_port = htons(static_cast<unsigned short>(port));
+        address->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        return true;
+    }
+
+} // namespace
+
+bool UdpBindLoopback(int port, UdpSocket* socket, int* boundPort)
+{
+    return BindUdp(port, true, socket, boundPort);
+}
+
+bool UdpOpen(UdpSocket* socket)
+{
+    return BindUdp(0, true, socket, nullptr);
+}
+
+bool UdpSendToLoopback(UdpSocket& socket, int port, const void* data, size_t size)
+{
+    if (socket.socket == kInvalid || !data || size == 0)
+        return false;
+    if (!EnsureWinsock())
+        return false;
+    sockaddr_in address;
+    if (!ResolveLoopback(port, &address))
+        return false;
+    const Native s = NativeOf(socket.socket);
+    const int n = static_cast<int>(sendto(s, static_cast<const char*>(data), static_cast<int>(size), kSendFlags,
+        reinterpret_cast<const sockaddr*>(&address), sizeof(address)));
+    return n == static_cast<int>(size);
+}
+
+bool UdpSendToPeer(UdpSocket& socket, const UdpPeer& peer, const void* data, size_t size)
+{
+    if (socket.socket == kInvalid || !data || size == 0 || peer.length == 0 || peer.length > sizeof(peer.storage))
+        return false;
+    if (!EnsureWinsock())
+        return false;
+    sockaddr_in address;
+    std::memset(&address, 0, sizeof(address));
+    if (peer.length > sizeof(address))
+        return false;
+    std::memcpy(&address, peer.storage, peer.length);
+    const Native s = NativeOf(socket.socket);
+    const int n = static_cast<int>(sendto(s, static_cast<const char*>(data), static_cast<int>(size), kSendFlags,
+        reinterpret_cast<const sockaddr*>(&address), static_cast<int>(peer.length)));
+    return n == static_cast<int>(size);
+}
+
+bool UdpRecvFrom(UdpSocket& socket, void* buffer, size_t capacity, size_t* received, UdpPeer* from, int timeoutMs)
+{
+    if (received)
+        *received = 0;
+    if (from)
+        *from = UdpPeer();
+    if (socket.socket == kInvalid || !buffer || capacity == 0)
+        return false;
+    if (!EnsureWinsock())
+        return false;
+    const Native s = NativeOf(socket.socket);
+    if (!WaitReadable(s, timeoutMs < 0 ? 0 : timeoutMs))
+        return false;
+    UdpPeer source;
+    sockaddr* address = reinterpret_cast<sockaddr*>(source.storage);
+#ifdef _WIN32
+    int addressLength = sizeof(source.storage);
+#else
+    socklen_t addressLength = sizeof(source.storage);
+#endif
+    const int n = static_cast<int>(recvfrom(s, static_cast<char*>(buffer), static_cast<int>(capacity), 0, address, &addressLength));
+    if (n <= 0)
+        return false;
+    source.length = static_cast<uint32_t>(addressLength);
+    if (received)
+        *received = static_cast<size_t>(n);
+    if (from)
+        *from = source;
+    return true;
+}
+
+void UdpClose(UdpSocket& socket)
+{
+    if (socket.socket != kInvalid) {
+        CloseNative(NativeOf(socket.socket));
+        socket.socket = kInvalid;
+    }
+}
+
 } // namespace platform::companion::net

@@ -36,4 +36,34 @@ void CloseClient(Handle client);
 // response until the server closes.
 bool LoopbackExchange(int port, const std::string& request, std::string* response);
 
+// ---- UDP (the companion gamepad transport, platform/companion_pad.cpp) -----
+
+// A UDP socket and the source address of one datagram, kept opaque so the
+// callers never include the OS socket headers beside platform/win32_api.h.
+struct UdpSocket {
+    Handle socket = kInvalid;
+};
+
+struct UdpPeer {
+    alignas(8) uint8_t storage[128] = {};
+    uint32_t length = 0;
+};
+
+// Binds a UDP socket on 127.0.0.1:port (0 asks the OS for a free port);
+// *boundPort is the port actually bound.
+bool UdpBindLoopback(int port, UdpSocket* socket, int* boundPort);
+
+// An unbound UDP socket, for tests sending as the handheld.
+bool UdpOpen(UdpSocket* socket);
+
+// Sends all bytes to 127.0.0.1:port or to a received peer address.
+bool UdpSendToLoopback(UdpSocket& socket, int port, const void* data, size_t size);
+bool UdpSendToPeer(UdpSocket& socket, const UdpPeer& peer, const void* data, size_t size);
+
+// Receives one datagram. timeoutMs 0 polls without waiting; false when none
+// arrived (or the socket is invalid).
+bool UdpRecvFrom(UdpSocket& socket, void* buffer, size_t capacity, size_t* received, UdpPeer* from, int timeoutMs);
+
+void UdpClose(UdpSocket& socket);
+
 }

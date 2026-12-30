@@ -250,8 +250,20 @@ namespace {
 
 }
 
+namespace {
+    std::atomic<int> g_testActive { -1 };
+}
+
+void SetActiveForTest(int mode)
+{
+    g_testActive.store(mode < 0 ? -1 : (mode == 0 ? 0 : 1));
+}
+
 bool Active()
 {
+    const int override = g_testActive.load();
+    if (override >= 0)
+        return override != 0;
     return Settings().active;
 }
 

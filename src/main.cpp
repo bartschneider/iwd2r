@@ -16,6 +16,7 @@
 #include "platform/area_pack.h"
 #include "platform/backdrop.h"
 #include "platform/companion.h"
+#include "platform/companion_pad.h"
 #include "platform/creature_pack.h"
 #include "platform/gamepad.h"
 #include "platform/map_layer.h"
@@ -228,6 +229,28 @@ int iwd2r_main(int argc, char** argv)
     if (companion) {
         platform::companion::SetPort(companionPort);
         platform::companion::SetEnabled(true);
+    }
+
+    // Program Options/Companion Pad (off, the default, or on) and Companion
+    // Pad Port (default 48621): the companion's UDP gamepad transport
+    // (platform/companion_pad.h, issue #384 P4a). It needs Companion=on; off,
+    // or in the replay mode, nothing binds and nothing is polled.
+    char companionPadText[32];
+    GetPrivateProfileStringA("Program Options", "Companion Pad", "off", companionPadText, sizeof(companionPadText), ".\\Icewind2.ini");
+    bool companionPad = false;
+    if (!platform::companion::ParseEnabled(companionPadText, &companionPad)) {
+        std::cerr << "iwd2r: Companion Pad=" << companionPadText << " is not on or off; using off" << std::endl;
+    }
+    char companionPadPortText[32];
+    GetPrivateProfileStringA("Program Options", "Companion Pad Port", "", companionPadPortText, sizeof(companionPadPortText), ".\\Icewind2.ini");
+    int companionPadPort = platform::companion_pad::kDefaultPort;
+    if (!platform::companion_pad::ParsePort(companionPadPortText, &companionPadPort)) {
+        std::cerr << "iwd2r: Companion Pad Port=" << companionPadPortText << " is not a port 1..65535; using " << platform::companion_pad::kDefaultPort << std::endl;
+        companionPadPort = platform::companion_pad::kDefaultPort;
+    }
+    if (companion && companionPad) {
+        platform::companion_pad::SetPort(companionPadPort);
+        platform::companion_pad::SetEnabled(true);
     }
 
     // Program Options/HD Pack=<folder>: the pack's movies, chapter screens,

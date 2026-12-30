@@ -74,6 +74,9 @@ namespace platform::replay {
 // True when IWD2R_STATE_DUMP is set and not empty (read once).
 bool Active();
 
+// Tests only: -1 follows IWD2R_STATE_DUMP, 0 forces off, 1 forces on.
+void SetActiveForTest(int mode);
+
 // The virtual clock in ms (replay_clock::kClockBase before frame 1).
 uint32_t NowMs();
 

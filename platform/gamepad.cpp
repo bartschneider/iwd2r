@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "platform/gamepad.h"
 
+#include "platform/companion_pad.h"
 #include "platform/present.h"
 #include "platform/replay.h"
 #include "platform/window.h"
@@ -1075,7 +1076,18 @@ void Pump()
     r.last = now;
     dt = Clamp(dt, 0.0f, kMaxFrameSeconds);
     PadState pad;
-    const bool connected = PollSdl(&pad);
+    const bool sdlConnected = PollSdl(&pad);
+    // The companion UDP pad (platform/companion_pad.h) is polled every pump
+    // so liveness and the newest seq stay current while an SDL pad is also
+    // connected; the local SDL pad wins when both are connected.
+    PadState udpPad;
+    bool udpConnected = false;
+    const bool udpActive = platform::companion_pad::PollUdpPad(&udpPad, &udpConnected);
+    bool connected = sdlConnected;
+    if (!sdlConnected && udpActive && udpConnected) {
+        pad = udpPad;
+        connected = true;
+    }
     Step(pad, connected, dt, false, World());
 }
 
