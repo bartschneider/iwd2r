@@ -136,7 +136,7 @@ body.shot #deviceScaler{border-radius:0}
 .strip-plaque .sp2{font-size:9.5px;font-family:"Avenir Next",sans-serif;letter-spacing:.155em;color:#ecd9ac;text-transform:uppercase;margin-top:4px}
 .sp-gem{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:10px;height:10px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#b7f8c8,#3fbf6a 55%,#176a35);border:1px solid #d6b25f;box-shadow:0 0 8px rgba(100,235,150,.75)}
 
-/* ---------- targeting banner (carved stone) ---------- */
+)HTML" + R"HTML(/* ---------- targeting banner (carved stone) ---------- */
 .target-banner{position:absolute;top:132px;left:50%;transform:translate(-50%,-16px);z-index:60;height:64px;min-width:840px;max-width:1500px;
   display:flex;align-items:center;gap:14px;padding:0 10px;border-radius:3px;
   background-image:linear-gradient(rgba(24,21,15,.82),rgba(9,8,6,.92)),var(--img_stone_slab);background-size:auto,980px 93px;
@@ -239,7 +239,7 @@ body.shot #deviceScaler{border-radius:0}
    radial-gradient(ellipse 36% 32% at 0% 0%,rgba(2,3,5,.96) 0%,rgba(3,4,7,.86) 42%,rgba(3,4,7,.35) 68%,transparent 80%),
    radial-gradient(ellipse 36% 32% at 100% 0%,rgba(2,3,5,.96) 0%,rgba(3,4,7,.86) 42%,rgba(3,4,7,.35) 68%,transparent 80%),
    radial-gradient(ellipse 38% 34% at 0% 100%,rgba(2,3,5,.96) 0%,rgba(3,4,7,.86) 42%,rgba(3,4,7,.35) 68%,transparent 80%),
-   radial-gradient(ellipse 38% 34% at 100% 100%,rgba(2,3,5,.96) 0%,rgba(3,4,7,.86) 42%,rgba(3,4,7,.35) 68%,transparent 80%),
+)HTML" + R"HTML(   radial-gradient(ellipse 38% 34% at 100% 100%,rgba(2,3,5,.96) 0%,rgba(3,4,7,.86) 42%,rgba(3,4,7,.35) 68%,transparent 80%),
    linear-gradient(90deg,rgba(2,3,5,.45),transparent 10%,transparent 90%,rgba(2,3,5,.45)),
    linear-gradient(180deg,rgba(2,3,5,.45),transparent 10%,transparent 90%,rgba(2,3,5,.45));
   box-shadow:inset 0 0 60px 24px rgba(2,3,5,.72)}
@@ -340,12 +340,12 @@ body.shot #deviceScaler{border-radius:0}
 .combat-item .cv{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:20px;color:#f8ebca}
 
 .party-right{display:flex;flex-direction:column;gap:10px;height:830px;min-width:0}
-)HTML" + R"HTML(.subtabs{display:flex;gap:8px;height:80px;align-items:center;justify-content:center;padding:0 8px;flex:none;
+.subtabs{display:flex;gap:8px;height:80px;align-items:center;justify-content:center;padding:0 8px;flex:none;
   background:linear-gradient(180deg,rgba(8,7,5,.78),rgba(22,19,14,.55));border:2px solid #5c4e34;border-radius:3px;
   box-shadow:inset 0 3px 10px rgba(0,0,0,.88),inset 0 -1px 0 rgba(255,230,170,.08)}
 .subtab{width:140px;height:60px;border:0;cursor:pointer;background:var(--img_oval_tab_wide) center/100% 100% no-repeat;color:#e0d6be;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:18px;text-shadow:0 1px 2px #000,0 0 4px #000;letter-spacing:.03em;filter:drop-shadow(0 2px 2px rgba(0,0,0,.85));transition:filter .12s;padding:0 12px;white-space:nowrap}
 .subtab:hover{filter:brightness(1.2) drop-shadow(0 2px 2px rgba(0,0,0,.85));color:#fff2d2}
-.subtab.active{color:#fff6d8;filter:drop-shadow(0 0 1px #ffe6a0) drop-shadow(0 0 1px #e2b65c) drop-shadow(0 0 8px rgba(255,205,95,.95)) brightness(1.22);
+)HTML" + R"HTML(.subtab.active{color:#fff6d8;filter:drop-shadow(0 0 1px #ffe6a0) drop-shadow(0 0 1px #e2b65c) drop-shadow(0 0 8px rgba(255,205,95,.95)) brightness(1.22);
   background-image:radial-gradient(ellipse at 50% 48%,rgba(255,224,150,.34),rgba(255,224,150,0) 68%),var(--img_oval_tab_wide)}
 .ledger{flex:1;padding:16px 20px;overflow-y:auto;font-size:16px;line-height:1.5;min-height:0}
 .ledger h3{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:23px;margin:0 0 7px;color:#ffe9b0;letter-spacing:.03em;font-weight:400}
@@ -455,7 +455,7 @@ body.shot #deviceScaler{border-radius:0}
 .caster-toggle{display:flex;gap:6px;flex:none;padding:6px;border-radius:3px;background:linear-gradient(180deg,rgba(8,7,5,.78),rgba(22,19,14,.55));border:2px solid #5c4e34;box-shadow:inset 0 3px 9px rgba(0,0,0,.85)}
 .caster-btn{height:42px;padding:0 14px;border-radius:2px;border:1px solid #7a6844;background:linear-gradient(180deg,rgba(52,44,30,.95),rgba(16,14,10,.97));color:#e0d6be;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:15px;cursor:pointer;white-space:nowrap;box-shadow:inset 0 1px 0 rgba(255,235,180,.2),0 1px 2px #000}
 .caster-btn:hover{filter:brightness(1.15)}
-.caster-btn.active{border-color:#e2b65c;color:#fff3d0;background:linear-gradient(180deg,rgba(96,70,28,.95),rgba(28,21,11,.97));box-shadow:0 0 10px rgba(226,182,92,.45),inset 0 1px 0 rgba(255,235,180,.35)}
+)HTML" + R"HTML(.caster-btn.active{border-color:#e2b65c;color:#fff3d0;background:linear-gradient(180deg,rgba(96,70,28,.95),rgba(28,21,11,.97));box-shadow:0 0 10px rgba(226,182,92,.45),inset 0 1px 0 rgba(255,235,180,.35)}
 .level-pills{flex:1;height:86px;display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:3px;border:2px solid #5c4e34;
   background-image:linear-gradient(rgba(16,14,10,.78),rgba(9,8,6,.86)),var(--img_pill_strip);background-size:auto,auto 100%;background-repeat:no-repeat,repeat-x;overflow:hidden;box-shadow:inset 0 3px 10px rgba(0,0,0,.85)}
 .lvl-pill{position:relative;width:98px;height:60px;flex:none;border:0;background-size:100% 100%;background-repeat:no-repeat;cursor:pointer;filter:brightness(.9) saturate(.92);transition:filter .12s,transform .1s}
@@ -555,7 +555,7 @@ body.shot #deviceScaler{border-radius:0}
 .log-wrap{flex:1;display:flex;gap:10px;min-height:0}
 .log-well{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
 .log-head{height:40px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid rgba(200,168,92,.42);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#e4d7b6}
-.log-lines{flex:1;overflow-y:auto;padding:8px 14px 10px;font-size:15px;line-height:1.42;display:flex;flex-direction:column;gap:3px;min-height:0}
+)HTML" + R"HTML(.log-lines{flex:1;overflow-y:auto;padding:8px 14px 10px;font-size:15px;line-height:1.42;display:flex;flex-direction:column;gap:3px;min-height:0}
 .ll{display:flex;gap:8px}
 .ll .turn{color:#c6b381;flex:none;font-size:12.5px;padding-top:2px;letter-spacing:.04em}
 .ll .dmg{color:#ffa05f;font-weight:700}
@@ -649,7 +649,7 @@ body.shot #deviceScaler{border-radius:0}
 
 /* ---------- MENU ---------- */
 .menu-wrap{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:14px;
-)HTML" + R"HTML(  background-image:linear-gradient(rgba(8,7,6,.62),rgba(7,6,5,.78)),var(--img_stoneopt_panel);background-size:auto,cover;background-position:center}
+  background-image:linear-gradient(rgba(8,7,6,.62),rgba(7,6,5,.78)),var(--img_stoneopt_panel);background-size:auto,cover;background-position:center}
 .menu-tablet{position:relative;width:1640px;height:818px;border-style:solid;border-width:48px 109px 49px 121px;border-image:var(--img_frame_map) 8.013% 12.111% 8.18% 13.444% stretch;
   background-image:linear-gradient(rgba(20,18,14,.78),rgba(10,9,7,.86)),var(--img_stoneopt_slab);background-size:auto,cover;background-position:center;box-shadow:0 18px 50px rgba(0,0,0,.85)}
 .menu-in{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px}
@@ -662,7 +662,7 @@ body.shot #deviceScaler{border-radius:0}
 .mcard h4{margin:0;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:19px;color:#ffe9b0;font-weight:400;letter-spacing:.04em}
 .field-row{display:flex;align-items:center;gap:10px}
 .field-lbl{width:118px;flex:none;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:#d8ccae}
-.field-val{flex:1;height:42px;border-radius:3px;border:1px solid #6b5a36;background:rgba(8,7,5,.85);display:flex;align-items:center;padding:0 12px;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:19px;color:#f8ebca;letter-spacing:.03em;box-shadow:inset 0 2px 5px #000}
+)HTML" + R"HTML(.field-val{flex:1;height:42px;border-radius:3px;border:1px solid #6b5a36;background:rgba(8,7,5,.85);display:flex;align-items:center;padding:0 12px;font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:19px;color:#f8ebca;letter-spacing:.03em;box-shadow:inset 0 2px 5px #000}
 .field-val.right{justify-content:space-between}
 .tel-row{display:flex;gap:8px;flex-wrap:wrap}
 .tel-badge{flex:1;min-width:150px;padding:8px 12px;border-radius:3px;border:1px solid rgba(150,128,84,.55);background:linear-gradient(180deg,rgba(30,26,18,.72),rgba(11,10,8,.82));display:flex;flex-direction:column;gap:3px;box-shadow:inset 0 1px 0 rgba(255,230,170,.1)}
@@ -833,7 +833,7 @@ var SLICES = {
   cont_body: { bam: "CONTBODY", frame: 0 },
   icon_key: { bam: "IKEY01", frame: 0 },
   enemy_worg: { bam: "ISNAKEB", frame: 0 },
-  pin_00: { bam: "MAPICONS", frame: 0 }, pin_01: { bam: "MAPICONS", frame: 1 },
+)HTML" + R"HTML(  pin_00: { bam: "MAPICONS", frame: 0 }, pin_01: { bam: "MAPICONS", frame: 1 },
   pin_03: { bam: "MAPICONS", frame: 3 }, pin_04: { bam: "MAPICONS", frame: 4 },
   pin_05: { bam: "MAPICONS", frame: 5 }, pin_06: { bam: "MAPICONS", frame: 6 },
   pin_07: { bam: "MAPICONS", frame: 7 }, pin_09: { bam: "MAPICONS", frame: 9 },
@@ -1067,7 +1067,7 @@ function bannerHTML() {
     + '<button class="btn btn-med" data-act="cancel-arm">Cancel</button></div>';
 }
 function dockHTML() {
-  var items = [["map", "Map", "nav_map"], ["party", "Party", "nav_party"], ["gear", "Gear", "nav_gear"], ["spells", "Spells", "nav_spells"], ["tactics", "Tactics", "nav_tactics"], ["journal", "Journal", "nav_journal"], ["menu", "Menu", "nav_menu"]];
+)HTML" + R"HTML(  var items = [["map", "Map", "nav_map"], ["party", "Party", "nav_party"], ["gear", "Gear", "nav_gear"], ["spells", "Spells", "nav_spells"], ["tactics", "Tactics", "nav_tactics"], ["journal", "Journal", "nav_journal"], ["menu", "Menu", "nav_menu"]];
   return '<nav class="dock">' + items.map(function (it) {
     return '<button class="dock-btn' + (S.view === it[0] ? " active" : "") + '" data-act="nav" data-view="' + it[0] + '">'
       + '<span class="dock-socket">' + imgTag(A[it[2]], "") + '</span><span class="dock-label">' + it[1] + '</span></button>';
@@ -1173,7 +1173,7 @@ function mapHTML() {
     + '<div class="map-frame"><div class="map-view">'
     + '<div class="map-world" style="transform:scale(' + S.mapZoom + ');background-image:' + (S.mapImgUrl ? "url('" + S.mapImgUrl + "')" : "none") + '"><div class="fog-of-war"></div>' + enemyHtml + tokenHtml + '</div>'
     + '<div class="map-chips"><span class="chip">' + esc(mapA || "—") + ' · ' + esc(areaName()) + '</span><span class="chip gold">Party ×' + D.party.length + '</span><span class="chip red">Hostiles ×' + D.enemies.length + '</span></div>'
-)HTML" + R"HTML(    + '<div class="map-ctrls"><button class="map-ctrl" data-act="map-zoom" data-d="in" title="Zoom in">+</button><button class="map-ctrl" data-act="map-zoom" data-d="out" title="Zoom out">−</button><button class="map-ctrl reset" data-act="map-zoom" data-d="reset">Reset</button></div>'
+    + '<div class="map-ctrls"><button class="map-ctrl" data-act="map-zoom" data-d="in" title="Zoom in">+</button><button class="map-ctrl" data-act="map-zoom" data-d="out" title="Zoom out">−</button><button class="map-ctrl reset" data-act="map-zoom" data-d="reset">Reset</button></div>'
     + '<div class="map-callout' + (S.mapCalloutClosed ? " hidden" : "") + '"><img class="cc-pin" src="' + esc(S.mapGlobe ? A.globe_housing : (S.mapSel && S.mapSel.indexOf("enemy:") === 0 ? A.pin_18 : A.world_globe)) + '" alt=""><div class="cc-body"><div class="cc-k">' + esc(calloutKicker) + '</div><div class="cc-t">' + esc(calloutTitle) + '</div><div class="cc-d">' + esc(calloutDesc) + '</div></div><button class="cc-close" data-act="map-callout-close" title="Dismiss callout">×</button></div>'
     + '<button class="globe-wrap" data-act="map-globe" title="World Map"><img class="globe-housing" src="' + esc(A.globe_housing) + '" alt=""><span class="globe-plate">WORLD MAP</span></button>'
     + '</div></div>'
@@ -1208,7 +1208,7 @@ function ledgerHTML(m) {
       + '<div class="led-row"><span class="lk">Portrait</span><span class="lv num">' + esc(m.portrait || "—") + '</span></div>'
       + '<div class="led-row"><span class="lk">Position</span><span class="lv num">' + m.x + ', ' + m.y + '</span></div>'
       + '<div class="led-row"><span class="lk">Facing</span><span class="lv num">' + m.facing + '</span></div>'
-      + '<div class="led-row"><span class="lk">Morale</span><span class="lv num">' + m.morale + '</span></div>'
+)HTML" + R"HTML(      + '<div class="led-row"><span class="lk">Morale</span><span class="lv num">' + m.morale + '</span></div>'
       + '<div class="led-row"><span class="lk">Encumbrance</span><span class="lv num">' + enc.weight + ' / ' + enc.max + ' lb</span></div>'
       + '<div class="led-row"><span class="lk">XP</span><span class="lv num">' + fmtNum(m.xp) + '</span></div>';
   }
@@ -1352,7 +1352,7 @@ function gearHTML() {
       + '<div class="compare-box"><div class="cb-h">Item sheet · read-only companion</div><div class="cmp-line"><span class="ck">Item details &amp; comparison</span><span>arrive in P4c</span></div></div>'
       + '<div class="lore">' + esc(selItem.name || selItem.resref) + ' — carried by ' + esc(m.full) + ' (' + esc(m.cls) + ' ' + m.lvl + ').</div>'
       + '<div class="gear-extra"><div class="enc-impact"><div class="ei-h"><span class="ei-k">Party member encumbrance</span><span class="ei-v">' + enc.weight + ' → <b>' + enc.max + ' lb</b></span></div>'
-      + '<div class="enc-bar"><div class="enc-fill' + (enc.max > 0 && enc.weight > enc.max ? " heavy" : "") + '" style="width:' + (enc.max > 0 ? Math.min(100, Math.round(100 * enc.weight / enc.max)) : 0) + '%"></div></div>'
+)HTML" + R"HTML(      + '<div class="enc-bar"><div class="enc-fill' + (enc.max > 0 && enc.weight > enc.max ? " heavy" : "") + '" style="width:' + (enc.max > 0 ? Math.min(100, Math.round(100 * enc.weight / enc.max)) : 0) + '%"></div></div>'
       + '<div class="ei-note">' + (usable ? "Usable item — arm it on the TV targeting handoff." : "Equipment — equip actions arrive with P4c writes.") + '</div></div></div>'
       + '<div class="detail-actions"><button class="btn btn-lrg" data-act="cmd-toast" data-msg="Equip arrives in P4c (read-only companion)">Equip</button>'
       + (usable && canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-item-detail" data-slot="' + selItem.slot + '" data-resref="' + esc(selItem.resref) + '" data-name="' + esc(selItem.name || selItem.resref) + '">Arm on TV</button>'
@@ -1494,7 +1494,7 @@ function tacticsHTML() {
   });
   D.containers.forEach(function (c) {
     var icon = c.kind === "pile" ? A.cont_ground : A.cont_chest;
-    inter += '<button class="interact-card" data-act="cmd-toast" data-msg="' + esc(c.name + " — " + c.kind) + '">'
+)HTML" + R"HTML(    inter += '<button class="interact-card" data-act="cmd-toast" data-msg="' + esc(c.name + " — " + c.kind) + '">'
       + '<div class="interact-slot">' + imgTag(icon, "") + '</div><div class="interact-name">' + esc(c.name) + '</div>'
       + '<span class="chip gold">' + (c.kind === "pile" ? "Pile" : "Container") + '</span><div class="interact-sub">' + esc(c.kind) + '</div></button>';
   });
@@ -1602,7 +1602,7 @@ function journalHTML() {
       return pi === 0 ? '<p><span class="dropcap">' + esc(p.charAt(0)) + '</span>' + esc(p.slice(1)) + '</p>' : '<p>' + esc(p) + '</p>';
     }).join("");
     reader = '<div class="jr-kicker"><span class="chip gold">' + esc(journalChapterLabel(entry.chapter || 0)) + '</span><span class="chip">Entry ' + (entry.type || 0) + '</span></div>'
-)HTML" + R"HTML(      + '<h2 class="jr-title">' + esc(journalTitle(entry)) + '</h2>'
+      + '<h2 class="jr-title">' + esc(journalTitle(entry)) + '</h2>'
       + '<div class="jr-meta">Strref ' + (entry.strref || 0) + ' · ' + esc(journalChapterLabel(entry.chapter || 0)) + ' · recorded by ' + (entry.character === 255 ? "You" : "Party") + '</div>'
       + '<div class="jr-rule"></div><div class="jr-body">' + body + '</div><div class="jr-pad"></div>';
   } else {
@@ -1657,7 +1657,7 @@ function menuHTML() {
     + '<div class="mcard"><h4>Game Host</h4>'
     + '<div class="field-row"><span class="field-lbl">Host</span><div class="field-val">' + esc(host) + '</div></div>'
     + '<div class="field-row"><span class="field-lbl">Pairing Token</span><div class="field-val right"><span>' + esc(pairToken) + '</span><span class="chip gold">' + (S.lastError ? "Reconnecting" : "Paired") + '</span></div></div>'
-    + '<div class="field-row"><span class="field-lbl">Screen</span><div class="field-val">' + esc(s.screen || "—") + ' · ' + (s.world_active ? "world" : "menu") + (s.area ? " · " + esc(s.area) : "") + '</div></div>'
+)HTML" + R"HTML(    + '<div class="field-row"><span class="field-lbl">Screen</span><div class="field-val">' + esc(s.screen || "—") + ' · ' + (s.world_active ? "world" : "menu") + (s.area ? " · " + esc(s.area) : "") + '</div></div>'
     + '</div>'
     + '<div class="mcard"><h4>Live Telemetry</h4><div class="tel-row">'
     + '<div class="tel-badge"><div class="tb-k">Snapshot HTTP</div><div class="tb-v num"><span class="dot ' + (S.lastError ? "r" : "g") + '"></span> /api/snapshot · 4 Hz' + (S.lastError ? " · " + esc(S.lastError) : " · live") + '</div></div>'
@@ -1873,7 +1873,7 @@ document.addEventListener("click", function (ev) {
     var lv = Number(el.getAttribute("data-lvl"));
     var m2 = member();
     if (spellsOf(m2).some(function (sp) { return sp.list === S.spellList && sp.level + 1 === lv; })) {
-      S.spellLevel = lv; S.spellSel = null; ensureSpellState(m2); render();
+)HTML" + R"HTML(      S.spellLevel = lv; S.spellSel = null; ensureSpellState(m2); render();
     }
     return;
   }
