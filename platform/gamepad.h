@@ -34,8 +34,12 @@
 //                         L1+R1 chord is not lost to one arriving first)
 //   L1 + R1 together      tap H, the engine's own Clean HUD toggle
 //   LT / RT               zoom out / in (mouse wheel)
-//   LS click (hold)       quick-action radial wheel; release confirms
-//   RS click (hold)       screen radial wheel; release confirms
+//   LS click (L3)         toggle quick-action radial wheel (left stick aims,
+//                         A confirms, B or L3 again cancels)
+//   RS click (R3)         toggle screen radial wheel (left stick aims,
+//                         A confirms, B or R3 again cancels)
+//   Back paddles          hold-and-release quick-action (left) / screen
+//                         (right) radial wheels, when the pad has them
 //
 // In drive mode a cone in front of the leader (the direction the left stick
 // pushes, else the leader's facing) picks the nearest interactable (door,
@@ -76,6 +80,9 @@ struct PadState {
     bool start = false;
     bool ls = false;
     bool rs = false;
+    // Back paddles (left = quick-action wheel, right = screen wheel).
+    bool paddleLeft = false;
+    bool paddleRight = false;
     bool dpadUp = false;
     bool dpadDown = false;
     bool dpadLeft = false;
@@ -109,8 +116,9 @@ enum class TargetKind { Door,
     Npc,
     Loot };
 
-// The radial wheels: held with the stick click (LS quick actions, RS screens),
-// the left stick picks an entry, releasing confirms it. Pure entry tables.
+// The radial wheels: L3 toggles quick actions and R3 screens (left stick
+// picks, A confirms, B cancels), or the back paddles hold them open and
+// confirm on release. Pure entry tables.
 enum class Wheel { None,
     QuickAction,
     Screen };
@@ -256,8 +264,8 @@ struct Output {
     // Dialog text scroll this frame in rows: positive scrolls down (later
     // rows, CUIControlTextDisplay::OnPageDown), negative up.
     int dialogScroll = 0;
-    // The radial wheel held open this frame and its highlighted entry (-1
-    // until the stick picks one).
+    // The radial wheel open this frame and its highlighted entry (-1 until
+    // the stick picks one).
     Wheel radial = Wheel::None;
     int wheelSelection = -1;
 };
@@ -328,6 +336,12 @@ private:
     bool shoulderChord_ = false;
     Wheel openWheel_ = Wheel::None;
     int wheelSelection_ = -1;
+    // False: toggled by L3/R3 (A/B or the same click closes). True: held by
+    // a back paddle (release confirms).
+    bool wheelHoldMode_ = false;
+    // A/B closed a hold-mode wheel: swallow the paddle release until it is
+    // released, so that click is not taken twice.
+    bool wheelSwallowRelease_ = false;
 };
 
 // The engine's read side (src/ControllerSources.cpp). Called on the engine's

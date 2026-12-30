@@ -610,6 +610,11 @@ TEST_CASE("gamepad: a synthetic click reaches the engine's input poll", "[gamepa
     PadState pad;
     pad.ls = true;
     platform::gamepad::StepTest(pad, 0.016f, world);
+    // L3 toggles the quick-action wheel open; B cancels it so A acts in the
+    // world below rather than confirming the wheel.
+    pad = PadState();
+    pad.b = true;
+    platform::gamepad::StepTest(pad, 0.016f, world);
     POINT point = { -1, -1 };
     REQUIRE(GetCursorPos(&point));
     CHECK(point.x == screen.cx / 2);
@@ -833,7 +838,7 @@ TEST_CASE("gamepad: the menu focus walk picks the nearest control in the stick d
     CHECK(platform::gamepad::MoveFocus({}, -1, 1, 0, 400, 300) == -1);
 }
 
-TEST_CASE("gamepad: the radial wheels open on a held stick click, pick and confirm on release", "[gamepad]")
+TEST_CASE("gamepad: L3/R3 toggle the radial wheels, A confirms and B cancels", "[gamepad]")
 {
     World world = BaseWorld();
     Mapper mapper;
@@ -844,45 +849,234 @@ TEST_CASE("gamepad: the radial wheels open on a held stick click, pick and confi
     CHECK(out.wheelSelection == -1);
     CHECK(out.keys.empty());
 
-    // No selection yet: releasing cancels without a key.
-    PadState release;
+    // Releasing L3 leaves the wheel open; the toggle holds it.
+    pad = PadState();
+    out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    CHECK(out.wheelSelection == -1);
+    CHECK(out.keys.empty());
+
+    // Stick right picks entry 2 (SPECIAL); the selection is sticky when the
+    // stick returns to centre.
+    pad.lx = 1.0f;
+    out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    CHECK(out.wheelSelection == 2);
+    CHECK_FALSE(HasKey(out, 'V'));
+    pad.lx = 0.0f;
+    out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    CHECK_FALSE(HasKey(out, 'V'));
+
+    // A confirms it with its key, closes the wheel and does not also click.
+    // The long frame lets the key tap expire so the next frame can prove it
+    // does not repeat.
+    pad.a = true;
+    out = mapper.Update(pad, 0.2f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(HasKey(out, 'V'));
+    CHECK_FALSE(HasKey(out, VK_LBUTTON));
+    pad = PadState();
+    out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+
+    // Clicking L3 again cancels without firing.
     Mapper cancel;
     pad = PadState();
     pad.ls = true;
     out = cancel.Update(pad, 0.016f, world);
     CHECK(out.radial == Wheel::QuickAction);
-    out = cancel.Update(release, 0.016f, world);
+    pad = PadState();
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    pad.lx = 1.0f;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    pad.lx = 0.0f;
+    out = cancel.Update(pad, 0.016f, world);
+    pad.ls = true;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+    pad = PadState();
+    out = cancel.Update(pad, 0.016f, world);
     CHECK(out.radial == Wheel::None);
     CHECK(out.keys.empty());
 
-    // Stick right picks entry 2 (SPECIAL); the selection is sticky when the
-    // stick returns to centre, and releasing confirms it with its key.
-    pad.lx = 1.0f;
-    out = mapper.Update(pad, 0.016f, world);
-    CHECK(out.radial == Wheel::QuickAction);
-    CHECK(out.wheelSelection == 2);
-    CHECK_FALSE(HasKey(out, 'V')); // not yet: release confirms
-    pad.lx = 0.0f;
-    out = mapper.Update(pad, 0.016f, world);
-    CHECK(out.wheelSelection == 2);
+    // B cancels without firing.
+    Mapper rightClick;
     pad = PadState();
-    out = mapper.Update(pad, 0.016f, world);
+    pad.rs = true;
+    out = rightClick.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    pad = PadState();
+    out = rightClick.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    pad.lx = 1.0f;
+    out = rightClick.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    pad.lx = 0.0f;
+    out = rightClick.Update(pad, 0.016f, world);
+    pad.b = true;
+    out = rightClick.Update(pad, 0.016f, world);
     CHECK(out.radial == Wheel::None);
-    CHECK(HasKey(out, 'V'));
+    CHECK(out.keys.empty());
+    CHECK_FALSE(HasKey(out, VK_RBUTTON));
+    pad = PadState();
+    out = rightClick.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
 
-    // RS opens the screen wheel; stick right is entry 2 (JOURNAL).
+    // L3 opens the quick-action wheel; R3 switches to the screen wheel
+    // cleanly with no selection carried over. R3 again cancels it.
+    Mapper switching;
+    pad = PadState();
+    pad.ls = true;
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    pad = PadState();
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    pad.lx = 1.0f;
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    pad.lx = 0.0f;
+    pad.rs = true;
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    CHECK(out.wheelSelection == -1);
+    pad = PadState();
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    pad.lx = 1.0f;
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    pad.lx = 0.0f;
+    pad.rs = true;
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+    pad = PadState();
+    out = switching.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+
+    // R3 toggles the screen wheel; A confirms entry 2 (JOURNAL).
     Mapper screens;
     pad = PadState();
     pad.rs = true;
     out = screens.Update(pad, 0.016f, world);
     CHECK(out.radial == Wheel::Screen);
+    pad = PadState();
+    out = screens.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
     pad.lx = 1.0f;
     out = screens.Update(pad, 0.016f, world);
     CHECK(out.wheelSelection == 2);
-    pad = PadState();
-    out = screens.Update(pad, 0.016f, world);
+    pad.lx = 0.0f;
+    pad.a = true;
+    out = screens.Update(pad, 0.2f, world);
     CHECK(out.radial == Wheel::None);
     CHECK(HasKey(out, 'J'));
+    pad = PadState();
+    out = screens.Update(pad, 0.016f, world);
+    CHECK(out.keys.empty());
+}
+
+TEST_CASE("gamepad: back paddles hold the radial wheels open and confirm on release", "[gamepad]")
+{
+    World world = BaseWorld();
+    Mapper mapper;
+    PadState pad;
+
+    // Left paddle held opens the quick-action wheel; stick right picks entry
+    // 2 (SPECIAL) and releasing the paddle confirms it.
+    pad.paddleLeft = true;
+    Output out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    CHECK(out.wheelSelection == -1);
+    CHECK(out.keys.empty());
+    pad.lx = 1.0f;
+    out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    CHECK(out.wheelSelection == 2);
+    CHECK_FALSE(HasKey(out, 'V'));
+    pad.paddleLeft = false;
+    out = mapper.Update(pad, 0.2f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(HasKey(out, 'V'));
+    pad = PadState();
+    out = mapper.Update(pad, 0.016f, world);
+    CHECK(out.keys.empty());
+
+    // Right paddle held opens the screen wheel; stick right picks entry 2
+    // (JOURNAL) and releasing the paddle confirms it.
+    Mapper right;
+    pad = PadState();
+    pad.paddleRight = true;
+    out = right.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    pad.lx = 1.0f;
+    out = right.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    CHECK(out.wheelSelection == 2);
+    pad.paddleRight = false;
+    out = right.Update(pad, 0.2f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(HasKey(out, 'J'));
+    pad = PadState();
+    out = right.Update(pad, 0.016f, world);
+    CHECK(out.keys.empty());
+
+    // B while the left paddle is held cancels cleanly: the release fires
+    // nothing, and the B click does not leak into a world right click.
+    Mapper cancel;
+    pad = PadState();
+    pad.paddleLeft = true;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::QuickAction);
+    pad.lx = 1.0f;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    pad.b = true;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+    pad.b = false;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+    pad.paddleLeft = false;
+    pad.lx = 0.0f;
+    out = cancel.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty());
+
+    // A while the right paddle is held fires once; releasing the paddle
+    // afterwards does not double-fire, and A does not also click.
+    Mapper confirm;
+    pad = PadState();
+    pad.paddleRight = true;
+    out = confirm.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::Screen);
+    pad.lx = 1.0f;
+    out = confirm.Update(pad, 0.016f, world);
+    CHECK(out.wheelSelection == 2);
+    pad.a = true;
+    out = confirm.Update(pad, 0.2f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(HasKey(out, 'J'));
+    CHECK_FALSE(HasKey(out, VK_LBUTTON));
+    pad.a = false;
+    out = confirm.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty()); // tap expired: no second fire
+    pad.paddleRight = false;
+    pad.lx = 0.0f;
+    out = confirm.Update(pad, 0.016f, world);
+    CHECK(out.radial == Wheel::None);
+    CHECK(out.keys.empty()); // no double-fire on release
 }
 
 TEST_CASE("gamepad: menu focus navigation walks controls, clicks the centre and cancels", "[gamepad]")
@@ -1470,7 +1664,7 @@ TEST_CASE("gamepad overlay: the target ring, focus ring and wheels compose into 
     CHECK(painted(*o, 98, 100, 104, 130) > 0);
     CHECK(painted(*o, 600, 400, 610, 410) == 0);
 
-    // A held screen wheel paints its disc and labels while the stick picks.
+    // A toggled screen wheel paints its disc and labels while the stick picks.
     platform::gamepad::SetEnabled(false);
     platform::gamepad::SetEnabled(true);
     pad = PadState();

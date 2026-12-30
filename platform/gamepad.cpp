@@ -328,6 +328,10 @@ namespace {
         out->start = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_START);
         out->ls = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_LEFT_STICK);
         out->rs = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        out->paddleLeft = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1)
+            || SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE2);
+        out->paddleRight = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1)
+            || SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2);
         out->dpadUp = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_DPAD_UP);
         out->dpadDown = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
         out->dpadLeft = SDL_GetGamepadButton(r.pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
@@ -561,6 +565,8 @@ void Mapper::Reset()
     shoulderChord_ = false;
     openWheel_ = Wheel::None;
     wheelSelection_ = -1;
+    wheelHoldMode_ = false;
+    wheelSwallowRelease_ = false;
 }
 
 Mode Mapper::mode() const { return mode_; }
@@ -594,6 +600,7 @@ Output Mapper::Update(const PadState& pad, float dt, const World& world)
     const bool padUsed = pad.lx != 0.0f || pad.ly != 0.0f || pad.rx != 0.0f || pad.ry != 0.0f
         || pad.lt != 0.0f || pad.rt != 0.0f || pad.a || pad.b || pad.x || pad.y
         || pad.lb || pad.rb || pad.back || pad.start || pad.ls || pad.rs
+        || pad.paddleLeft || pad.paddleRight
         || pad.dpadUp || pad.dpadDown || pad.dpadLeft || pad.dpadRight;
     if (padUsed)
         ownsPointer_ = true;
@@ -614,36 +621,77 @@ Output Mapper::Update(const PadState& pad, float dt, const World& world)
     const Mode activeMode = mode_ == Mode::Drive && !world.worldActive ? Mode::Tactical : mode_;
     out.mode = activeMode;
 
-    // Radial wheels: hold LS (quick actions) or RS (screens); the left stick
-    // picks, releasing confirms. While one is open nothing else acts.
-    if (openWheel_ == Wheel::None) {
-        if (Rising(pad.ls, prev_.ls)) {
-            openWheel_ = Wheel::QuickAction;
+    // Radial wheels: L3/R3 toggle the quick-action/screen wheels and a
+    // second click closes them; a back paddle holds its wheel open and
+    // releasing it confirms. The left stick picks, A confirms and B cancels.
+    // While one is open (including the frame it closes) nothing else acts.
+    const bool wheelWasOpen = openWheel_ != Wheel::None;
+    auto openWheel = [&](Wheel wheel, bool holdMode) {
+        openWheel_ = wheel;
+        wheelHoldMode_ = holdMode;
+        wheelSelection_ = -1;
+        wheelSwallowRelease_ = false;
+    };
+    if (Rising(pad.ls, prev_.ls)) {
+        if (openWheel_ == Wheel::QuickAction && !wheelHoldMode_) {
+            openWheel_ = Wheel::None;
             wheelSelection_ = -1;
-        } else if (Rising(pad.rs, prev_.rs)) {
-            openWheel_ = Wheel::Screen;
-            wheelSelection_ = -1;
+        } else {
+            openWheel(Wheel::QuickAction, false);
         }
     }
-    const bool wheelBusy = openWheel_ != Wheel::None;
-    if (wheelBusy) {
-        const bool held = openWheel_ == Wheel::QuickAction ? pad.ls : pad.rs;
+    if (Rising(pad.rs, prev_.rs)) {
+        if (openWheel_ == Wheel::Screen && !wheelHoldMode_) {
+            openWheel_ = Wheel::None;
+            wheelSelection_ = -1;
+        } else {
+            openWheel(Wheel::Screen, false);
+        }
+    }
+    if (Rising(pad.paddleLeft, prev_.paddleLeft))
+        openWheel(Wheel::QuickAction, true);
+    if (Rising(pad.paddleRight, prev_.paddleRight))
+        openWheel(Wheel::Screen, true);
+
+    const bool wheelBusy = wheelWasOpen || openWheel_ != Wheel::None;
+    if (openWheel_ != Wheel::None) {
         const int count = WheelCount(openWheel_);
         const int picked = SelectWheelItem(count, pad.lx, pad.ly);
         if (picked >= 0)
             wheelSelection_ = picked;
-        if (held) {
-            out.radial = openWheel_;
-            out.wheelSelection = wheelSelection_;
-        } else {
-            if (wheelSelection_ >= 0) {
+        const bool holdMode = wheelHoldMode_;
+        const bool held = openWheel_ == Wheel::QuickAction ? pad.paddleLeft : pad.paddleRight;
+        bool close = false;
+        bool confirm = false;
+        if (Rising(pad.b, prev_.b)) {
+            close = true;
+            if (holdMode)
+                wheelSwallowRelease_ = true;
+        } else if (Rising(pad.a, prev_.a)) {
+            confirm = true;
+            close = true;
+            if (holdMode)
+                wheelSwallowRelease_ = true;
+        } else if (holdMode && !held) {
+            confirm = !wheelSwallowRelease_;
+            close = true;
+        }
+        if (close) {
+            if (confirm && wheelSelection_ >= 0) {
                 const WheelItem item = WheelEntry(openWheel_, wheelSelection_);
                 if (item.vk != 0)
                     tap(item.vk);
             }
             openWheel_ = Wheel::None;
             wheelSelection_ = -1;
+        } else {
+            out.radial = openWheel_;
+            out.wheelSelection = wheelSelection_;
         }
+    } else if (wheelSwallowRelease_ && !pad.paddleLeft && !pad.paddleRight) {
+        // The swallow flag lasts only until the paddle that closed the wheel
+        // is released.
+        wheelSwallowRelease_ = false;
     }
 
     auto firePartyCycle = [&](bool forward) {
