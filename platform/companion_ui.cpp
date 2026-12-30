@@ -651,7 +651,7 @@ body.shot #deviceScaler{border-radius:0}
 
 /* ---------- MENU ---------- */
 .menu-wrap{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:14px;
-  background-image:linear-gradient(rgba(8,7,6,.95),rgba(7,6,5,.97)),var(--img_stoneopt_panel);background-size:auto,cover;background-position:center}
+  background:radial-gradient(ellipse 70% 55% at 50% 0%,#14110c 0%,#090807 58%,#060505 100%)}
 .menu-tablet{position:relative;width:1640px;height:818px;border-style:solid;border-width:48px 109px 49px 121px;border-image:var(--img_frame_map) 8.013% 12.111% 8.18% 13.444% stretch;
   background-image:linear-gradient(rgba(20,18,14,.78),rgba(10,9,7,.86)),var(--img_stoneopt_slab);background-size:auto,cover;background-position:center;box-shadow:0 18px 50px rgba(0,0,0,.85)}
 .menu-in{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px}
