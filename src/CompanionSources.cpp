@@ -186,7 +186,33 @@ void ReadInventory(CGameSprite* sprite, Member* member)
     }
 }
 
-void AppendSpell(CInfGame* game, const CGameSpriteSpellListEntry& entry, int list, int level, Member* member)
+// Picks the same SPELL_ABILITY ReadySpell(CString) does: the last ability
+// whose minCasterLevel is at most the caster's level in the spell's class.
+SPELL_ABILITY* BestSpellAbility(CGameSprite* sprite, CSpell* spell, BYTE nClass, DWORD nSpecialization)
+{
+    SHORT casterLevel = sprite->GetCasterLevel(spell, nClass, nSpecialization);
+    if (casterLevel <= 1)
+        casterLevel = 1;
+    SPELL_ABILITY* best = nullptr;
+    for (INT ability = 0; ability < spell->GetAbilityCount(); ++ability) {
+        SPELL_ABILITY* candidate = spell->GetAbility(ability);
+        if (!candidate)
+            break;
+        if (candidate->minCasterLevel > casterLevel)
+            break;
+        best = candidate;
+    }
+    return best;
+}
+
+// The spell's action type 1, 3 or 4 is what target_arm accepts.
+bool IsTargetedType(int targetType)
+{
+    return targetType == 1 || targetType == 3 || targetType == 4;
+}
+
+void AppendSpell(CInfGame* game, CGameSprite* sprite, const CGameSpriteSpellListEntry& entry, int list, int level,
+    Member* member)
 {
     if (!game->m_spells.m_pList || entry.m_nID >= game->m_spells.m_nCount)
         return;
@@ -214,6 +240,20 @@ void AppendSpell(CInfGame* game, const CGameSpriteSpellListEntry& entry, int lis
                     spell.icon = icon;
                 }
             }
+            // Same class/specialization choice ArmFromCommand makes, so the
+            // Web App can tell passive spells apart from armable ones.
+            BYTE nClass = CAIOBJECTTYPE_C_CLERIC;
+            DWORD nSpecialization = 0;
+            const bool domain = list == static_cast<int>(CSPELLLIST_NUM_CLASSES);
+            if (domain) {
+                nSpecialization = game->GetRuleTables().GetSpecializationIndex(CAIOBJECTTYPE_C_CLERIC,
+                    sprite->m_baseStats.m_specialization);
+            } else if (list >= 0 && static_cast<UINT>(list) < CSPELLLIST_NUM_CLASSES) {
+                nClass = game->GetSpellcasterClass(static_cast<UINT>(list));
+            }
+            SPELL_ABILITY* ability = BestSpellAbility(sprite, &cSpell, nClass, nSpecialization);
+            if (ability)
+                spell.targeted = IsTargetedType(ability->actionType);
         }
         cSpell.Release();
     }
@@ -230,12 +270,12 @@ void ReadSpells(CInfGame* game, CGameSprite* sprite, Member* member)
         const CGameSpriteGroupedSpellList& grouped = sprite->m_spells.m_spellsByClass[list];
         for (UINT level = 0; level < CSPELLLIST_MAX_LEVELS; ++level) {
             for (const CGameSpriteSpellListEntry& entry : grouped.m_lists[level].m_List)
-                AppendSpell(game, entry, static_cast<int>(list), static_cast<int>(level), member);
+                AppendSpell(game, sprite, entry, static_cast<int>(list), static_cast<int>(level), member);
         }
     }
     for (UINT level = 0; level < CSPELLLIST_MAX_LEVELS; ++level) {
         for (const CGameSpriteSpellListEntry& entry : sprite->m_domainSpells.m_lists[level].m_List)
-            AppendSpell(game, entry, static_cast<int>(CSPELLLIST_NUM_CLASSES), static_cast<int>(level), member);
+            AppendSpell(game, sprite, entry, static_cast<int>(CSPELLLIST_NUM_CLASSES), static_cast<int>(level), member);
     }
 }
 

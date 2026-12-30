@@ -194,7 +194,16 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     spell.icon = "SPPR101C";
     spell.memorized = 3;
     spell.castable = 2;
+    spell.targeted = true;
     m.spells.push_back(spell);
+    Spell passive;
+    passive.list = 1;
+    passive.level = 1;
+    passive.id = 43;
+    passive.resref = "SPPR201";
+    passive.name = "Passive";
+    passive.targeted = false;
+    m.spells.push_back(passive);
     s.party.push_back(m);
     Member missing;
     missing.id = 999;
@@ -237,7 +246,7 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     CHECK(json.find("\"xp\": 2000, \"gold\": 5, \"level\": 4") != std::string::npos);
     CHECK(json.find("\"skills\": [3, 0,") != std::string::npos);
     CHECK(json.find("\"inventory\": [{\"slot\": 14, \"resref\": \"AX1H01\", \"name\": \"Battle \\\"Axe\\\"\", \"icon\": \"IAX1H01\"}]") != std::string::npos);
-    CHECK(json.find("\"spells\": [{\"list\": 1, \"level\": 0, \"id\": 42, \"flags\": 0, \"resref\": \"SPPR101\", \"name\": \"Cure Light Wounds\", \"icon\": \"SPPR101C\", \"memorized\": 3, \"castable\": 2}]") != std::string::npos);
+    CHECK(json.find("\"spells\": [{\"list\": 1, \"level\": 0, \"id\": 42, \"flags\": 0, \"resref\": \"SPPR101\", \"name\": \"Cure Light Wounds\", \"icon\": \"SPPR101C\", \"memorized\": 3, \"castable\": 2, \"targeted\": true}, {\"list\": 1, \"level\": 1, \"id\": 43, \"flags\": 0, \"resref\": \"SPPR201\", \"name\": \"Passive\", \"icon\": \"\", \"memorized\": 0, \"castable\": 0, \"targeted\": false}]") != std::string::npos);
     CHECK(json.find("\"journal\": [{\"chapter\": 1, \"strref\": 61530, \"time\": 1234, \"type\": 2, \"character\": 255, \"text\": \"A\\\\B\\u000aC\"}]") != std::string::npos);
     // The second member does not resolve to a sprite: empty name and zeros.
     CHECK(json.find("{\"id\": 999, \"present\": false, \"name\": \"\", \"x\": 0") != std::string::npos);
@@ -961,6 +970,18 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     CHECK(menu.party.size() == 1);
     CHECK(menu.party[0].present);
     g_pBaldurChitin->pActiveEngine = previous;
+}
+
+TEST_CASE("companion: the Web App reads max_hp, sticks the targeting banner and marks passive spells", "[companion]")
+{
+    const std::string html = WebAppHtml();
+    CHECK(html.find("m.max_hp") != std::string::npos);
+    CHECK(html.find("e.max_hp") != std::string::npos);
+    CHECK(html.find("maxHp") == std::string::npos);
+    CHECK(html.find("position: sticky; top: 0; z-index: 50;") != std::string::npos);
+    CHECK(html.find("min-height: 44px") != std::string::npos);
+    CHECK(html.find("spell.targeted === false") != std::string::npos);
+    CHECK(html.find("\"passive\"") != std::string::npos);
 }
 
 TEST_CASE("companion: the read side reports spellbook spells and icon cells", "[companion][data]")

@@ -143,7 +143,8 @@ namespace {
                 + ", \"name\": " + JsonString(spell.name)
                 + ", \"icon\": " + JsonString(spell.icon)
                 + ", \"memorized\": " + Number(spell.memorized)
-                + ", \"castable\": " + Number(spell.castable) + "}";
+                + ", \"castable\": " + Number(spell.castable)
+                + ", \"targeted\": " + (spell.targeted ? "true" : "false") + "}";
         }
         return out + "]";
     }
@@ -499,12 +500,13 @@ namespace {
   th { color: #8d7b60; font-weight: 500; }
   #error, #cmdmsg { color: #e07a5f; padding: 0 1rem; min-height: 1.2rem; }
   [hidden] { display: none !important; }
-  .banner { display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 1rem; background: #3a2a14; border-bottom: 1px solid #8a6a2c; color: #ffe9b8; font-size: 0.9rem; }
+  .banner { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 0.75rem; padding: 0.55rem 1rem; background: #3a2a14; border-bottom: 1px solid #8a6a2c; color: #ffe9b8; font-size: 0.9rem; }
   .banner span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .banner button { background: #5a4220; color: #ffe9b8; border: 1px solid #b98b3a; border-radius: 4px; padding: 0.25rem 0.7rem; font: inherit; cursor: pointer; flex: none; }
+  .banner button { min-height: 44px; min-width: 44px; background: #5a4220; color: #ffe9b8; border: 1px solid #b98b3a; border-radius: 4px; padding: 0.5rem 1rem; font: inherit; cursor: pointer; flex: none; }
   .tap { cursor: pointer; }
   .tap:hover { background: #2c2218; border-radius: 4px; }
   .tap-off { opacity: 0.55; }
+  .badge { flex: none; margin-left: auto; padding: 0.05rem 0.35rem; border-radius: 3px; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; background: #2b241c; color: #9b8a6e; border: 1px solid #4a3a28; }
   .muted { color: #8d7b60; }
   .subhead { margin: 0.7rem 0 0.25rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: #8d7b60; }
   ul.list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; }
@@ -675,7 +677,7 @@ namespace {
       var tr = el("tr");
       var name = m.present ? (m.name || ("#" + m.id)) : ("#" + m.id + " (missing)");
       tr.appendChild(el("td", null, name));
-      tr.appendChild(el("td", null, m.hp + " / " + m.maxHp));
+      tr.appendChild(el("td", null, m.hp + " / " + m.max_hp));
       tr.appendChild(el("td", null, String(m.level)));
       tr.appendChild(el("td", null, String(m.xp)));
       tr.appendChild(el("td", null, m.x + "," + m.y));
@@ -688,14 +690,14 @@ namespace {
     (s.party || []).forEach(function (m, memberIndex) {
       var card = el("section", "card");
       card.appendChild(el("h2", null, m.present ? (m.name || ("#" + m.id)) : ("#" + m.id)));
-      var pct = m.maxHp > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.maxHp))) : 0;
+      var pct = m.max_hp > 0 ? Math.max(0, Math.min(100, Math.round(100 * m.hp / m.max_hp))) : 0;
       var bar = el("div", "bar" + (pct < 35 ? " hurt" : ""));
       var fill = el("span");
       fill.style.width = pct + "%";
       bar.appendChild(fill);
       card.appendChild(bar);
       var dl = el("dl", "meta");
-      addMeta(dl, "HP", m.hp + " / " + m.maxHp);
+      addMeta(dl, "HP", m.hp + " / " + m.max_hp);
       addMeta(dl, "Position", m.x + ", " + m.y);
       addMeta(dl, "Action", String(m.action));
       addMeta(dl, "Modal", String(m.modal));
@@ -717,7 +719,13 @@ namespace {
           var label = (spell.name || spell.resref) + "  L" + (spell.level + 1) + " " + (lists[spell.list] || "spell");
           if (spell.memorized || spell.castable) label += " " + spell.castable + "/" + spell.memorized;
           li.appendChild(el("span", null, label));
-          makeTappable(li, canTarget, { member: memberIndex, kind: "spell", list: spell.list, level: spell.level, resref: spell.resref });
+          if (spell.targeted === false) {
+            li.appendChild(el("span", "badge", "passive"));
+            li.classList.add("tap-off");
+            li.title = "Passive spell";
+          } else {
+            makeTappable(li, canTarget, { member: memberIndex, kind: "spell", list: spell.list, level: spell.level, resref: spell.resref });
+          }
         }));
       }
       app.appendChild(card);
@@ -748,7 +756,7 @@ namespace {
     (s.enemies || []).forEach(function (e) {
       var tr = el("tr");
       tr.appendChild(el("td", null, e.name || ("#" + e.id)));
-      tr.appendChild(el("td", null, e.hp + " / " + e.maxHp));
+      tr.appendChild(el("td", null, e.hp + " / " + e.max_hp));
       tr.appendChild(el("td", null, e.x + "," + e.y));
       et.appendChild(tr);
     });
@@ -1364,12 +1372,12 @@ bool SequenceCache::Lookup(int64_t seq, int* statusOut, std::string* replyOut) c
     return true;
 }
 
-void SequenceCache::Record(int64_t seq, int status, const std::string& reply)
+void SequenceCache::Record(int64_t seq, int statusCode, const std::string& replyBody)
 {
     have = true;
     lastSeq = seq;
-    this->status = status;
-    this->reply = reply;
+    status = statusCode;
+    reply = replyBody;
 }
 
 void SequenceCache::Clear()

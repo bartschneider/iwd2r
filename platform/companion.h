@@ -81,6 +81,7 @@ struct Spell {
     std::string icon;
     int memorized = 0;
     int castable = 0;
+    bool targeted = false; // ability action type is 1, 3 or 4 (target_arm can arm it)
 };
 
 // One journal entry (all chapters together).
@@ -277,7 +278,7 @@ struct SequenceCache {
     int status = 200;
     std::string reply;
     bool Lookup(int64_t seq, int* statusOut, std::string* replyOut) const;
-    void Record(int64_t seq, int status, const std::string& reply);
+    void Record(int64_t seq, int statusCode, const std::string& replyBody);
     void Clear();
 };
 
