@@ -1896,6 +1896,74 @@ TEST_CASE("gamepad: a pad pulled out with a wheel open picks nothing when it is 
     PadFrame("unplug");
 }
 
+TEST_CASE("gamepad: a pad pulled out while a back paddle holds a wheel open picks nothing when it is back", "[gamepad]")
+{
+    ControllerGuard guard;
+    platform::gamepad::SetEnabled(true);
+    PadFrame("plug");
+    REQUIRE(PadFound());
+    // The left paddle holds the quick-action wheel open; the left stick aims at SPECIAL (V).
+    PadFrame("paddle2=1 leftx=1");
+    OverlayView view;
+    platform::gamepad::OverlayViewSnapshot(&view);
+    REQUIRE(view.wheel == platform::gamepad::Wheel::QuickAction);
+    REQUIRE(view.wheelSelection == 2);
+    PadFrame("unplug");
+    CHECK(GetAsyncKeyState('V') == 0);
+    PadFrame("plug");
+    REQUIRE(PadFound());
+    platform::gamepad::OverlayViewSnapshot(&view);
+    CHECK(view.wheel == platform::gamepad::Wheel::None);
+    PadFrame("rest"); // the paddle's release must not confirm the old wheel
+    platform::gamepad::OverlayViewSnapshot(&view);
+    CHECK(view.wheel == platform::gamepad::Wheel::None);
+    CHECK(GetAsyncKeyState('V') == 0);
+    PadFrame("unplug");
+}
+
+TEST_CASE("gamepad: an unplug after a cancelled back paddle release resets cleanly", "[gamepad]")
+{
+    ControllerGuard guard;
+    platform::gamepad::SetEnabled(true);
+    PadFrame("plug");
+    REQUIRE(PadFound());
+    // B cancels the paddle-held wheel while the paddle is still down.
+    PadFrame("paddle2=1 leftx=1");
+    OverlayView view;
+    platform::gamepad::OverlayViewSnapshot(&view);
+    REQUIRE(view.wheel == platform::gamepad::Wheel::QuickAction);
+    REQUIRE(view.wheelSelection == 2);
+    PadFrame("b=1");
+    PadFrame("b=0");
+    platform::gamepad::OverlayViewSnapshot(&view);
+    CHECK(view.wheel == platform::gamepad::Wheel::None);
+    CHECK(GetAsyncKeyState('V') == 0);
+    // Pulled out with the release still swallowed.
+    PadFrame("unplug");
+    CHECK(GetAsyncKeyState('V') == 0);
+    PadFrame("plug");
+    REQUIRE(PadFound());
+    PadFrame("rest");
+    platform::gamepad::OverlayViewSnapshot(&view);
+    CHECK(view.wheel == platform::gamepad::Wheel::None);
+    CHECK(GetAsyncKeyState('V') == 0);
+    // The reset did not leave the release swallowed: a fresh paddle-held wheel confirms.
+    PadFrame("paddle2=1 leftx=1");
+    platform::gamepad::OverlayViewSnapshot(&view);
+    REQUIRE(view.wheel == platform::gamepad::Wheel::QuickAction);
+    REQUIRE(view.wheelSelection == 2);
+    PadFrame("rest");
+    platform::gamepad::OverlayViewSnapshot(&view);
+    CHECK(view.wheel == platform::gamepad::Wheel::None);
+    CHECK((GetAsyncKeyState('V') & 0x8000) != 0);
+    for (int n = 0; n < 4; ++n) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        PadFrame("rest");
+    }
+    REQUIRE(GetAsyncKeyState('V') == 0);
+    PadFrame("unplug");
+}
+
 namespace {
 
 int g_reads = 0;
