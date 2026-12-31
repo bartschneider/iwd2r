@@ -464,8 +464,8 @@ body.shot #deviceScaler{border-radius:0}
 )HTML" + R"HTML(.caster-btn.active{border-color:#e2b65c;color:#fff3d0;background:linear-gradient(180deg,rgba(96,70,28,.95),rgba(28,21,11,.97));box-shadow:0 0 10px rgba(226,182,92,.45),inset 0 1px 0 rgba(255,235,180,.35)}
 .level-pills{flex:1;height:92px;display:flex;align-items:center;gap:6px;padding:4px 10px;border-radius:3px;border:2px solid #5c4e34;
   background-image:linear-gradient(rgba(16,14,10,.78),rgba(9,8,6,.86)),var(--img_pill_strip);background-size:auto,auto 100%;background-repeat:no-repeat,repeat-x;overflow:hidden;box-shadow:inset 0 3px 10px rgba(0,0,0,.85)}
-.lvl-cell{position:relative;width:98px;height:84px;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px}
-.lvl-cell.active::before{content:"";position:absolute;left:50%;top:0;width:90px;height:60px;transform:translateX(-50%);border-radius:50%;border:2px solid #ffd977;box-shadow:0 0 12px rgba(255,205,95,.95),inset 0 0 8px rgba(255,205,95,.35);pointer-events:none;z-index:3}
+.lvl-cell{position:relative;width:98px;height:84px;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:0}
+.lvl-cell.active::before{content:"";position:absolute;left:50%;top:1px;width:90px;height:55px;transform:translateX(-50%);border-radius:50%;border:2px solid #ffd977;box-shadow:0 0 12px rgba(255,205,95,.95),inset 0 0 8px rgba(255,205,95,.35);pointer-events:none;z-index:3}
 .lvl-pill{position:static;width:86px;height:58px;flex:none;border:0;background-size:100% 100%;background-repeat:no-repeat;border-radius:50%;overflow:hidden;clip-path:ellipse(46% 45% at 50% 50%);cursor:pointer;filter:brightness(1.12) contrast(1.06) saturate(.95);transition:filter .12s,transform .1s}
 .lvl-pill:hover{filter:brightness(1.22) contrast(1.08)}
 .lvl-pill.active{filter:drop-shadow(0 0 1px #ffe6a0) drop-shadow(0 0 8px rgba(255,205,95,.9)) brightness(1.3) contrast(1.08);transform:none}
@@ -931,8 +931,8 @@ html,body{height:100%;overflow:hidden}
 .book-tabs{flex-wrap:wrap;gap:4px;width:100%}
 .book-tab{width:auto;flex:1 1 90px;height:42px;font-size:16px;padding:0 6px}
 .level-pills{height:auto;flex:1 1 100%;display:flex;flex-wrap:nowrap;justify-content:flex-start;gap:6px;padding:6px;overflow-x:auto;overflow-y:hidden;align-items:flex-start;-webkit-overflow-scrolling:touch}
-.lvl-cell{flex:0 0 auto;width:78px;height:78px;gap:2px}
-.lvl-cell.active::before{width:78px;height:52px;top:0}
+.lvl-cell{flex:0 0 auto;width:78px;height:78px;gap:1px}
+.lvl-cell.active::before{width:78px;height:46px;top:1px}
 .lvl-pill{width:74px;height:auto;aspect-ratio:98/64;flex:0 0 auto;min-width:0}
 .lvl-cnt{font-size:15px;padding:0 4px;line-height:17px}
 .spells-grid{display:flex;flex-direction:column;gap:8px;height:auto}
@@ -2544,8 +2544,8 @@ function menuHTML() {
     + '<div class="tel-badge"><div class="tb-k">Targeting Handoff</div><div class="tb-v num"><span class="dot ' + (target ? "a" : "g") + '" id="menuTargetDot"></span><span class="tb-t" id="menuTargetText">' + (target ? "Armed · " + esc(target.name) : "Idle · ready") + '</span></div></div>'
     + '</div></div>'
     + '<div class="mcard"><h4>Capabilities</h4>'
-    + '<div class="cap-row"><span class="ck">targeting (arm / cancel on TV)</span><span class="chip green">' + (c.targeting ? "enabled" : "off") + '</span></div>'
-    + '<div class="cap-row"><span class="ck">pad_udp (60 Hz gamepad transport)</span><span class="chip green">' + (c.pad_udp ? "enabled" : "off") + '</span></div>'
+    + '<div class="cap-row"><span class="ck">targeting (arm / cancel on TV)</span><span class="chip ' + (c.targeting ? "green" : "") + '">' + (c.targeting ? "enabled" : "off") + '</span></div>'
+    + '<div class="cap-row"><span class="ck">pad_udp (60 Hz gamepad transport)</span><span class="chip ' + (c.pad_udp ? "green" : "") + '">' + (c.pad_udp ? "enabled" : "off") + '</span></div>'
     + '<div class="cap-row"><span class="ck">writes (inventory / dialogue)</span><span class="chip">none · read-only</span></div>'
     + '<div class="cap-row"><span class="ck">assets_mos (MOS panels &amp; crops)</span><span class="chip gold">' + (c.assets_mos ? "true" : "false") + '</span></div>'
     + '<div class="cap-row"><span class="ck">assets_map (area map + fog of war)</span><span class="chip gold">' + (c.assets_map ? "true" : "false") + '</span></div>'
