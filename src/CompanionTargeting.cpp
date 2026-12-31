@@ -6,7 +6,9 @@
 // UseMagicOnObject) are the engine's own and are started by the pad's
 // synthetic A. Exit is observed on every pump: a cast or cancel returns
 // CInfGame::m_nState to 0, a screen change off the world screen, a dead or
-// removed caster, or a new target_arm.
+// removed caster, or a new target_arm. The snapshot's Read runs on the AI
+// thread (CBaldurChitin::AsynchronousUpdate through companion::SampleWorld);
+// the read-side SharedObject uses the AI thread's THREAD_ASYNCH share.
 #include "CompanionTargeting.h"
 
 #include "mfc.h"
@@ -61,8 +63,9 @@ namespace {
         const BOOL m_wasStale;
     };
 
-    // A CGameObject held under a THREAD_1 share (the read-side pattern from
-    // src/CompanionSources.cpp).
+    // A CGameObject held under the AI thread's THREAD_ASYNCH share (the
+    // read-side pattern from src/CompanionSources.cpp): GetShare in a loop
+    // while it says DENIED, ReleaseShare when done.
     class SharedObject {
     public:
         SharedObject(CGameObjectArray* objects, LONG id)
@@ -73,7 +76,7 @@ namespace {
                 return;
             BYTE rc;
             do {
-                rc = objects_->GetShare(id_, CGameObjectArray::THREAD_1, &object_, INFINITE);
+                rc = objects_->GetShare(id_, CGameObjectArray::THREAD_ASYNCH, &object_, INFINITE);
             } while (rc == CGameObjectArray::DENIED);
             shared_ = rc == CGameObjectArray::SUCCESS;
             if (!shared_)
@@ -83,7 +86,7 @@ namespace {
         ~SharedObject()
         {
             if (shared_)
-                objects_->ReleaseShare(id_, CGameObjectArray::THREAD_1, INFINITE);
+                objects_->ReleaseShare(id_, CGameObjectArray::THREAD_ASYNCH, INFINITE);
         }
 
         SharedObject(const SharedObject&) = delete;

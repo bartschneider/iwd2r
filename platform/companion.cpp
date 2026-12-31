@@ -48,6 +48,9 @@ namespace {
         std::string snapshotJson;
         bool replay = true;
         bool listening = false;
+        // Guarded by mutex: whether snapshotJson carries a real SampleWorld
+        // copy (so a transition to/from the loading state publishes at once).
+        bool publishedHaveSample = false;
         int port = kDefaultPort;
         BindAddress bind = BindAddress::Loopback;
         std::string token;
@@ -70,6 +73,16 @@ namespace {
 
         std::thread thread;
         std::atomic<bool> stop { false };
+        // Guarded by sampleMutex: the Snapshot the AI thread last read
+        // (SampleWorld); haveSample is false from ForgetWorld to the next one.
+        // sampleEpoch changes on every ForgetWorld, so a SampleWorld (or a
+        // Pump) that started before it cannot store its stale copy afterwards.
+        std::mutex sampleMutex;
+        Snapshot sample;
+        bool haveSample = false;
+        uint64_t sampleEpoch = 0;
+        std::chrono::steady_clock::time_point lastSample {};
+
         // Main thread only.
         std::chrono::steady_clock::time_point lastPump {};
         bool havePump = false;
@@ -79,6 +92,22 @@ namespace {
     {
         static Runtime runtime;
         return runtime;
+    }
+
+    bool Running(Runtime& r)
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        return r.enabled && r.listening;
+    }
+
+    // Drops the sampled Snapshot and invalidates any CopyInFlight SampleWorld
+    // or Pump publish (the N1 race: a load or shutdown ForgetWorld must not be
+    // undone by a SampleWorld that passed the Running/replay check earlier).
+    void ClearSample(Runtime& r)
+    {
+        std::lock_guard<std::mutex> lock(r.sampleMutex);
+        r.haveSample = false;
+        ++r.sampleEpoch;
     }
 
     // ---- JSON helpers (platform/state_dump.cpp's JsonString) ---------------
@@ -1178,6 +1207,7 @@ std::string ToJson(const Snapshot& snapshot)
     const bool liveWorld = !snapshot.replay && snapshot.worldActive;
     const bool assetsHd = platform::ui_pack::Available();
     return "{\"replay\": " + std::string(snapshot.replay ? "true" : "false")
+        + ", \"loading\": " + (snapshot.loading ? "true" : "false")
         + ", \"ready\": " + (snapshot.ready ? "true" : "false")
         + ", \"has_game\": " + (snapshot.hasGame ? "true" : "false")
         + ", \"screen\": " + JsonString(snapshot.screen)
@@ -1488,10 +1518,13 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
 
 // ---- Server lifecycle ------------------------------------------------------
 
-void SetSnapshotReader(SnapshotReader reader)
+SnapshotReader SetSnapshotReader(SnapshotReader reader)
 {
-    std::lock_guard<std::mutex> lock(R().mutex);
-    R().reader = reader;
+    Runtime& r = R();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    SnapshotReader previous = r.reader;
+    r.reader = reader;
+    return previous;
 }
 
 void SetCommandHandler(CommandHandler handler)
@@ -1620,10 +1653,14 @@ void SetEnabled(bool enabled)
             r.enabled = false;
             r.replay = true;
             r.snapshotJson.clear();
+            r.publishedHaveSample = false;
             CancelPendingAssetsLocked(r);
             CancelPendingCommandsLocked(r, 503, "not_ready", "companion stopped");
             r.sequenceCache.Clear();
         }
+        // Unconditional: a SampleWorld already past its Running check must not
+        // leave a sample behind for the next enable (N1).
+        ClearSample(r);
         r.stop.store(true);
         if (r.thread.joinable())
             r.thread.join();
@@ -1643,6 +1680,7 @@ void SetEnabled(bool enabled)
         bind = r.bind;
         r.sequenceCache.Clear();
     }
+    ClearSample(r);
     if (!StartServer(r)) {
         std::lock_guard<std::mutex> lock(r.mutex);
         std::fprintf(stderr, "iwd2r: companion: could not listen on %s:%d\n", bind == BindAddress::Lan ? "0.0.0.0" : "127.0.0.1", r.port);
@@ -1658,13 +1696,61 @@ void SetEnabled(bool enabled)
     r.enabled = true;
     r.replay = true;
     r.havePump = false;
+    r.publishedHaveSample = false;
     std::fprintf(stderr, "iwd2r: companion: http://%s:%d/?t=%s\n", host.c_str(), r.port, r.token.c_str());
+}
+
+void SampleWorld()
+{
+    Runtime& r = R();
+    if (!Running(r) || platform::replay::Active())
+        return;
+    SnapshotReader reader = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        reader = r.reader;
+    }
+    if (!reader)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    uint64_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(r.sampleMutex);
+        if (r.haveSample && now - r.lastSample < std::chrono::milliseconds(250))
+            return;
+        epoch = r.sampleEpoch;
+    }
+    // The AI thread's own read: no sampleMutex is held here.
+    Snapshot snapshot;
+    reader(&snapshot);
+    // Re-check before storing (N1): ForgetWorld or SetEnabled(false) may have
+    // run during the read; their sampleEpoch bump makes this copy stale.
+    if (!Running(r) || platform::replay::Active())
+        return;
+    std::lock_guard<std::mutex> lock(r.sampleMutex);
+    if (r.sampleEpoch != epoch)
+        return;
+    snapshot.replay = false;
+    snapshot.loading = false;
+    r.sample = std::move(snapshot);
+    r.haveSample = true;
+    r.lastSample = std::chrono::steady_clock::now();
+}
+
+void ForgetWorld()
+{
+    Runtime& r = R();
+    ClearSample(r);
+    // Stop serving the pre-load snapshot at once; the next Pump publishes the
+    // loading state (publishedHaveSample keeps that publish from throttling).
+    std::lock_guard<std::mutex> lock(r.mutex);
+    if (r.publishedHaveSample)
+        r.snapshotJson.clear();
 }
 
 void Pump()
 {
     Runtime& r = R();
-    SnapshotReader reader = nullptr;
     CommandHandler handler = nullptr;
     StateTicker ticker = nullptr;
     int port = kDefaultPort;
@@ -1672,7 +1758,6 @@ void Pump()
         std::lock_guard<std::mutex> lock(r.mutex);
         if (!r.enabled || !r.listening)
             return;
-        reader = r.reader;
         handler = r.commandHandler;
         ticker = r.stateTicker;
         port = r.port;
@@ -1683,9 +1768,11 @@ void Pump()
     if (ticker)
         ticker(replay);
     if (replay) {
+        ForgetWorld();
         std::lock_guard<std::mutex> lock(r.mutex);
         r.replay = true;
         r.snapshotJson.clear();
+        r.publishedHaveSample = false;
         CancelPendingAssetsLocked(r);
         CancelPendingCommandsLocked(r, 503, "replay_active", "replay active");
         r.lastPump = std::chrono::steady_clock::now();
@@ -1701,19 +1788,50 @@ void Pump()
     // runs per pump, on the main thread.
     ProcessPendingAssets(r);
     ProcessPendingCommands(r);
-    const auto now = std::chrono::steady_clock::now();
-    if (r.havePump && now - r.lastPump < std::chrono::milliseconds(250))
-        return;
-    r.lastPump = now;
-    r.havePump = true;
     Snapshot snapshot;
+    bool haveSample = false;
+    uint64_t epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(r.sampleMutex);
+        haveSample = r.haveSample;
+        epoch = r.sampleEpoch;
+        if (haveSample)
+            snapshot = r.sample;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        // Steady state publishes on the 250 ms cadence; a transition to or
+        // from the loading state (ForgetWorld, first sample) publishes now.
+        if (r.havePump && now - r.lastPump < std::chrono::milliseconds(250)
+            && r.publishedHaveSample == haveSample && !r.snapshotJson.empty())
+            return;
+        r.lastPump = now;
+        r.havePump = true;
+    }
+    if (haveSample) {
+        snapshot.loading = false;
+    } else {
+        snapshot = Snapshot();
+        snapshot.loading = true;
+    }
     snapshot.replay = false;
-    if (reader)
-        reader(&snapshot);
     const std::string json = ToJson(snapshot);
-    std::lock_guard<std::mutex> lock(r.mutex);
-    r.replay = false;
-    r.snapshotJson = json;
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        // A ForgetWorld while ToJson ran already dropped this copy's epoch;
+        // publishing it would resurrect the pre-load snapshot.
+        bool stillFresh = false;
+        {
+            std::lock_guard<std::mutex> sampleLock(r.sampleMutex);
+            stillFresh = r.sampleEpoch == epoch;
+        }
+        if (!stillFresh)
+            return;
+        r.replay = false;
+        r.snapshotJson = json;
+        r.publishedHaveSample = haveSample;
+    }
 }
 
 void Shutdown()
