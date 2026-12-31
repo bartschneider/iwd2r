@@ -378,11 +378,21 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     m.level = 4;
     m.skills[0] = 3;
     m.skills[63] = 9;
+    Skill skill;
+    skill.name = "Alchemy";
+    skill.value = 3;
+    m.skillsNamed.push_back(skill);
     Item item;
     item.slot = 14;
     item.resref = "AX1H01";
     item.name = "Battle \"Axe\"";
     item.icon = "IAX1H01";
+    item.weight = 7;
+    item.value = 120;
+    item.charges = 2;
+    item.itemType = "weapon";
+    item.itemTypeId = 25;
+    item.equipped = true;
     m.inventory.push_back(item);
     Spell spell;
     spell.list = 1;
@@ -445,9 +455,10 @@ TEST_CASE("companion: the snapshot JSON carries the party, gold, enemies and doo
     CHECK(json.find("\"hp\": 17, \"max_hp\": 30") != std::string::npos);
     CHECK(json.find("\"xp\": 2000, \"gold\": 5, \"level\": 4") != std::string::npos);
     CHECK(json.find("\"skills\": [3, 0,") != std::string::npos);
-    CHECK(json.find("\"inventory\": [{\"slot\": 14, \"resref\": \"AX1H01\", \"name\": \"Battle \\\"Axe\\\"\", \"icon\": \"IAX1H01\"}]") != std::string::npos);
+    CHECK(json.find("\"skills_named\": [{\"name\": \"Alchemy\", \"value\": 3}]") != std::string::npos);
+    CHECK(json.find("\"inventory\": [{\"slot\": 14, \"resref\": \"AX1H01\", \"name\": \"Battle \\\"Axe\\\"\", \"icon\": \"IAX1H01\", \"weight\": 7, \"value\": 120, \"charges\": 2, \"item_type\": \"weapon\", \"item_type_id\": 25, \"equipped\": true}]") != std::string::npos);
     CHECK(json.find("\"spells\": [{\"list\": 1, \"level\": 0, \"id\": 42, \"flags\": 0, \"resref\": \"SPPR101\", \"name\": \"Cure Light Wounds\", \"icon\": \"SPPR101C\", \"memorized\": 3, \"castable\": 2, \"targeted\": true, \"desc\": \"\"}, {\"list\": 1, \"level\": 1, \"id\": 43, \"flags\": 0, \"resref\": \"SPPR201\", \"name\": \"Passive\", \"icon\": \"\", \"memorized\": 0, \"castable\": 0, \"targeted\": false, \"desc\": \"\"}]") != std::string::npos);
-    CHECK(json.find("\"journal\": [{\"chapter\": 1, \"strref\": 61530, \"time\": 1234, \"type\": 2, \"character\": 255, \"text\": \"A\\\\B\\u000aC\"}]") != std::string::npos);
+    CHECK(json.find("\"journal\": [{\"chapter\": 1, \"strref\": 61530, \"time\": 1234, \"type\": 2, \"character\": 255, \"text\": \"A\\\\B\\u000aC\", \"type_label\": \"Quest Complete\", \"time_label\": \"Day 1, 00:00\"}]") != std::string::npos);
     // The second member does not resolve to a sprite: empty name and zeros.
     CHECK(json.find("{\"id\": 999, \"present\": false, \"name\": \"\", \"x\": 0") != std::string::npos);
     CHECK(json.find("\"enemies\": [{\"id\": 54321, \"name\": \"Goblin\\u00e9\"") != std::string::npos);
@@ -1582,13 +1593,28 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     CHECK(member.level == sprite->m_baseStats.m_characterLevel);
     CHECK(member.xp == sprite->m_baseStats.m_xp);
     CHECK(member.skills[0] == sprite->m_derivedStats.m_nSkills[0]);
-    // Every carried item is reported with its engine slot, resref and icon.
+    // SKILLS.2DA names ride beside the legacy 64-entry skills array.
+    CHECK_FALSE(member.skillsNamed.empty());
+    for (size_t k = 0; k < member.skillsNamed.size(); ++k) {
+        CHECK_FALSE(member.skillsNamed[k].name.empty());
+        CHECK(member.skillsNamed[k].value == member.skills[k]);
+    }
+    // Every carried item is reported with its engine slot, resref and icon,
+    // plus the read-only CItem metadata (weight/value/charges/type/equipped).
     CHECK_FALSE(member.inventory.empty());
     for (const Item& item : member.inventory) {
         CHECK(item.slot >= 0);
         CHECK(item.slot < 51);
         CHECK_FALSE(item.resref.empty());
         CHECK(item.resref.size() <= 8);
+        CHECK_FALSE(item.itemType.empty());
+        CHECK((item.itemType == "weapon" || item.itemType == "armor" || item.itemType == "shield"
+            || item.itemType == "potion" || item.itemType == "scroll" || item.itemType == "accessory"
+            || item.itemType == "other"));
+        CHECK(item.weight >= 0);
+        CHECK(item.value >= 0);
+        CHECK(item.charges >= 0);
+        CHECK(item.equipped == ((item.slot >= 0 && item.slot <= 14) || (item.slot >= 43 && item.slot <= 50)));
     }
     CHECK(snapshot.exploredCount > 0);
     // P4a-UI snapshot fields: area name, map size, game clock, member sheet.
@@ -1616,6 +1642,8 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
         CHECK(json.find("\"portrait\": \"") != std::string::npos);
         CHECK(json.find("\"abilities\": {\"str\": ") != std::string::npos);
         CHECK(json.find("\"encumbrance\": {\"weight\": ") != std::string::npos);
+        CHECK(json.find("\"skills_named\": [{\"name\": \"") != std::string::npos);
+        CHECK(json.find("\"item_type\": \"") != std::string::npos);
     }
     CHECK(snapshot.enemies.size() <= 64);
     for (const Door& door : snapshot.doors) {
@@ -1642,10 +1670,17 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
             foundJournal = true;
             CHECK(entry.time == 123);
             CHECK(entry.type == 1);
+            CHECK(entry.typeLabel == "Quest");
+            CHECK_FALSE(entry.timeLabel.empty());
             CHECK_FALSE(entry.text.empty());
         }
     }
     CHECK(foundJournal);
+    {
+        const std::string journalJson = ToJson(withJournal);
+        CHECK(journalJson.find("\"type_label\": \"Quest\"") != std::string::npos);
+        CHECK(journalJson.find("\"time_label\": \"Day 1, 00:00\"") != std::string::npos);
+    }
 
     // A carried item's icon decodes from the player's data through the
     // engine's renderer into a PNG, and /api/asset serves (and caches) it.
@@ -1787,6 +1822,15 @@ TEST_CASE("companion: the Web App is the live seven-view real-asset app", "[comp
     CHECK(html.find("aspect-ratio:4/3") != std::string::npos);
     CHECK(html.find("aspect-ratio:98/64") != std::string::npos);
     CHECK(html.find("function narrowLayout()") != std::string::npos);
+    // W5 snapshot enrichment + w116a cosmetic contracts: named skills, item
+    // metadata in the gear detail sheet, journal type/time labels, and the
+    // wide-layout quick-items margin / scrollable journal tabs.
+    CHECK(html.find("skills_named") != std::string::npos);
+    CHECK(html.find("function journalTypeLabel") != std::string::npos);
+    CHECK(html.find("function journalTimeLabel") != std::string::npos);
+    CHECK(html.find("function itemTypeLabel") != std::string::npos);
+    CHECK(html.find(".map-quick .mq-slots + .mq-head{margin-top:8px}") != std::string::npos);
+    CHECK(html.find(".jtabs{flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap}") != std::string::npos);
     // MSVC C2026: every raw HTML literal chunk stays under the 16,000-byte limit.
     {
         std::ifstream src(std::string(IWD2R_SOURCE_DIR) + "/platform/companion_ui.cpp", std::ios::binary);

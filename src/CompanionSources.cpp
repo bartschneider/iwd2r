@@ -56,6 +56,7 @@ using platform::companion::Enemy;
 using platform::companion::Item;
 using platform::companion::JournalEntry;
 using platform::companion::Member;
+using platform::companion::Skill;
 using platform::companion::Snapshot;
 using platform::companion::Spell;
 
@@ -258,6 +259,65 @@ std::string FetchText(STRREF strRef)
     return std::string(static_cast<const char*>(strRes.szText));
 }
 
+// CItem::GetItemType() raw type to the companion item categories. The type
+// numbers are the engine's own (CScreenInventory's swap/sound/use switches:
+// 9/71 potions, 11 scroll, 41/47/49/53 shields, 1/3/4/6/7/10/32/70/72/73
+// worn accessories, 15..31/44/57/69 weapons and ammunition).
+const char* ItemCategory(WORD type)
+{
+    switch (type) {
+    case 9:
+    case 71:
+        return "potion";
+    case 11:
+        return "scroll";
+    case 41:
+    case 47:
+    case 49:
+    case 53:
+        return "shield";
+    case 2:
+    case 36:
+        return "armor";
+    case 1:
+    case 3:
+    case 4:
+    case 6:
+    case 7:
+    case 10:
+    case 32:
+    case 70:
+    case 72:
+    case 73:
+        return "accessory";
+    case 5:
+    case 14:
+    case 15:
+    case 16:
+    case 17:
+    case 18:
+    case 19:
+    case 20:
+    case 21:
+    case 22:
+    case 23:
+    case 24:
+    case 25:
+    case 26:
+    case 27:
+    case 28:
+    case 29:
+    case 30:
+    case 31:
+    case 44:
+    case 57:
+    case 69:
+        return "weapon";
+    default:
+        return "other";
+    }
+}
+
 // The personal inventory and equipment slots the sprite carries: all 51
 // non-null CItem pointers of CGameSpriteEquipment::m_items, read under the
 // same THREAD_ASYNCH share as the rest of the sprite. CItem's own accessors
@@ -275,6 +335,13 @@ void ReadInventory(CGameSprite* sprite, Member* member)
             continue;
         out.name = FetchText(item->GetGenericName());
         out.icon = ResRefString(item->GetItemIcon());
+        out.weight = static_cast<int>(item->GetWeight());
+        out.value = static_cast<int>(item->GetBaseValue());
+        out.itemTypeId = static_cast<int>(item->GetItemType());
+        out.itemType = ItemCategory(static_cast<WORD>(out.itemTypeId));
+        out.equipped = (slot >= 0 && slot <= 14) || (slot >= 43 && slot <= 50);
+        if (item->GetAbilityCount() > 0 && item->GetMaxUsageCount(0) > 0)
+            out.charges = static_cast<int>(item->GetUsageCount(0));
         member->inventory.push_back(out);
     }
 }
@@ -450,6 +517,22 @@ void ReadParty(CInfGame* game, Snapshot* out)
             }
             for (int k = 0; k < 64; ++k)
                 member.skills[k] = sprite->m_derivedStats.m_nSkills[k];
+            {
+                // SKILLS.2DA rows: row k's id names skill slot k (the same
+                // GetSkillId/GetSkillName pair CScreenCharacter uses).
+                const SHORT skillRows = rule.m_tSkills.GetHeight();
+                const int skillCount = (std::min)(CGAMESPRITE_SKILL_NUMSKILLS, static_cast<int>(skillRows));
+                for (int k = 0; k < skillCount; ++k) {
+                    const DWORD skillId = rule.GetSkillId(static_cast<DWORD>(k));
+                    std::string skillName = FetchText(rule.GetSkillName(skillId));
+                    if (skillName.empty())
+                        skillName = "Skill " + std::to_string(k);
+                    Skill skill;
+                    skill.name = std::move(skillName);
+                    skill.value = sprite->m_derivedStats.m_nSkills[k];
+                    member.skillsNamed.push_back(std::move(skill));
+                }
+            }
             ReadInventory(sprite, &member);
             ReadSpells(game, sprite, &member);
         }
@@ -478,6 +561,8 @@ void ReadJournal(CInfGame* game, Snapshot* out)
             outEntry.type = entry->m_wType;
             outEntry.character = entry->m_bCharacter;
             outEntry.text = FetchText(entry->m_strText);
+            outEntry.typeLabel = platform::companion::JournalTypeLabel(outEntry.type);
+            outEntry.timeLabel = platform::companion::JournalTimeLabel(outEntry.time);
             out->journal.push_back(outEntry);
         }
     }

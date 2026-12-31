@@ -171,7 +171,13 @@ namespace {
             out += std::string(i ? ", " : "") + "{\"slot\": " + Number(item.slot)
                 + ", \"resref\": " + JsonString(item.resref)
                 + ", \"name\": " + JsonString(item.name)
-                + ", \"icon\": " + JsonString(item.icon) + "}";
+                + ", \"icon\": " + JsonString(item.icon)
+                + ", \"weight\": " + Number(item.weight)
+                + ", \"value\": " + Number(item.value)
+                + ", \"charges\": " + Number(item.charges)
+                + ", \"item_type\": " + JsonString(item.itemType)
+                + ", \"item_type_id\": " + Number(item.itemTypeId)
+                + ", \"equipped\": " + (item.equipped ? "true" : "false") + "}";
         }
         return out + "]";
     }
@@ -206,7 +212,9 @@ namespace {
                 + ", \"time\": " + Number(entry.time)
                 + ", \"type\": " + Number(entry.type)
                 + ", \"character\": " + Number(entry.character)
-                + ", \"text\": " + JsonString(entry.text) + "}";
+                + ", \"text\": " + JsonString(entry.text)
+                + ", \"type_label\": " + JsonString(entry.typeLabel.empty() ? JournalTypeLabel(entry.type) : entry.typeLabel)
+                + ", \"time_label\": " + JsonString(entry.timeLabel.empty() ? JournalTimeLabel(entry.time) : entry.timeLabel) + "}";
         }
         return out + "]";
     }
@@ -1408,12 +1416,52 @@ std::string EffectsJson(const std::vector<Effect>& effects)
     return out + "]";
 }
 
+std::string SkillsJson(const std::vector<Skill>& skills)
+{
+    std::string out = "[";
+    for (size_t i = 0; i < skills.size(); ++i) {
+        const Skill& skill = skills[i];
+        out += std::string(i ? ", " : "") + "{\"name\": " + JsonString(skill.name)
+            + ", \"value\": " + Number(skill.value) + "}";
+    }
+    return out + "]";
+}
+
 std::string StringListJson(const std::vector<std::string>& values)
 {
     std::string out = "[";
     for (size_t i = 0; i < values.size(); ++i)
         out += std::string(i ? ", " : "") + JsonString(values[i]);
     return out + "]";
+}
+
+std::string JournalTypeLabel(int type)
+{
+    switch (type) {
+    case 0:
+        return "Entry";
+    case 1:
+        return "Quest";
+    case 2:
+        return "Quest Complete";
+    case 4:
+        return "User";
+    default:
+        return "Entry";
+    }
+}
+
+std::string JournalTimeLabel(int time)
+{
+    // Same clock the snapshot's game_time uses (CTimerWorld::TIMESCALE_*).
+    if (time <= 0)
+        return "Day 1, 00:00";
+    const int msecPerDay = 108000;
+    const int msecPerHour = 4500;
+    const int day = time / msecPerDay + 1;
+    const int hour = (time % msecPerDay) / msecPerHour;
+    std::string hourText = hour < 10 ? "0" + std::to_string(hour) : std::to_string(hour);
+    return "Day " + std::to_string(day) + ", " + hourText + ":00";
 }
 
 std::string ToJson(const Snapshot& snapshot)
@@ -1442,6 +1490,7 @@ std::string ToJson(const Snapshot& snapshot)
             + ", \"encumbrance\": {\"weight\": " + Number(m.weight) + ", \"max\": " + Number(m.maxWeight) + "}"
             + ", \"effects\": " + EffectsJson(m.effects)
             + ", \"skills\": " + List(m.skills)
+            + ", \"skills_named\": " + SkillsJson(m.skillsNamed)
             + ", \"inventory\": " + ItemsJson(m.inventory)
             + ", \"spells\": " + SpellsJson(m.spells) + "}";
     }

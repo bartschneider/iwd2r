@@ -211,6 +211,8 @@ body.shot #deviceScaler{border-radius:0}
 .mq-name{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:22px;color:#f8ebca}
 .mq-name small{font-family:"Avenir Next",sans-serif;font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:#d8ccae;margin-left:6px}
 .mq-slots{display:flex;gap:12px;align-items:flex-start;flex:1;min-height:0}
+.map-quick .mq-slots + .mq-head{margin-top:8px}
+.qi-row{display:flex;gap:6px;align-items:center;flex:none}
 .qs{position:relative;width:150px;height:122px;border:0;cursor:pointer;background:none;display:flex;flex-direction:column;align-items:center;gap:2px;flex:none;padding:0}
 .qs-slot{position:relative;width:112px;height:100px;background-image:var(--img_slot_square);background-size:100% 100%;background-repeat:no-repeat;display:flex;align-items:center;justify-content:center;transition:filter .12s}
 .qs:hover .qs-slot{filter:brightness(1.18)}
@@ -747,7 +749,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#050505;overflow:
 .backpack-grid{grid-template-columns:repeat(4,1fr);grid-template-rows:none;grid-auto-rows:148px;overflow-y:auto;align-content:start;gap:8px;padding:10px 10px 12px}
 .bag-slot img{width:100px;height:100px;max-width:74%;max-height:74%}
 .jhead{min-width:0}
-.jtabs{flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden}
+.jtabs{flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap}
 .jtab{flex:0 0 auto}
 .jsearch-wrap{flex:1 1 240px;min-width:160px}
 .dropcap{margin:6px 10px 4px 0;padding:0 1px 2px}
@@ -1368,7 +1370,7 @@ var SLOT_NAMES = {
 };
 var XP_TABLE = [0, 1000, 3000, 6000, 10000, 15000, 21000, 28000, 36000, 45000, 55000, 66000, 78000, 91000, 105000, 120000, 136000, 153000, 171000, 190000, 210000];
 
-var SNAPSHOT = null;
+)HTML" + R"HTML(var SNAPSHOT = null;
 var D = { party: [], enemies: [], doors: [], containers: [] };
 var S = {
   view: "map", active: 0, toast: null, _toastTimer: null, _armTimer: null,
@@ -1418,7 +1420,8 @@ function normMember(raw, idx) {
     spells: m.spells || [],
     x: m.x || 0, y: m.y || 0,
     action: m.action || 0, modal: m.modal || 0, facing: m.facing || 0, morale: m.morale || 0,
-    skills: m.skills || []
+    skills: m.skills || [],
+    skillsNamed: m.skills_named || []
   };
 }
 function ingest() {
@@ -1467,7 +1470,15 @@ function slotLabel(it) {
   return "Carried";
 }
 function itemIconUrl(it) { return bamUrl(it.icon || it.resref || "ISTONE", 0); }
+var ITEM_TYPE_LABELS = { weapon: "Weapons", armor: "Armor", shield: "Shields", potion: "Potions", scroll: "Scrolls", accessory: "Accessories", other: "Other" };
+var ITEM_TYPE_SINGULAR = { weapon: "Weapon", armor: "Armor", shield: "Shield", potion: "Potion", scroll: "Scroll", accessory: "Accessory", other: "Other" };
+function itemTypeKey(it) {
+  var raw = it && it.item_type ? String(it.item_type).toLowerCase() : "";
+  return ITEM_TYPE_LABELS[raw] ? raw : "";
+}
 function itemCategory(it) {
+  var key = itemTypeKey(it);
+  if (key) return ITEM_TYPE_LABELS[key];
   var t = ((it.name || "") + " " + (it.resref || "")).toLowerCase();
   if (/potion|elixir|oil|vial|flask/.test(t)) return "Potions";
   if (/scroll/.test(t)) return "Scrolls";
@@ -1475,6 +1486,16 @@ function itemCategory(it) {
   if (/armor|armour|mail|plate|leather|chain|shield|helm|boots|gloves|cloak|belt|gauntlet/.test(t)) return "Armor";
   if (/ring|amulet|necklace|jewel|bag|hold/.test(t)) return "Accessories";
   return "Other";
+}
+function itemTypeLabel(it) {
+  var key = itemTypeKey(it);
+  if (key) return ITEM_TYPE_SINGULAR[key];
+  var cat = itemCategory(it);
+  return cat === "Weapons" ? "Weapon" : (cat === "Potions" ? "Potion" : (cat === "Scrolls" ? "Scroll" : cat));
+}
+function itemLabel(it) {
+  if (!it) return "Unknown item";
+  return it.name || itemTypeLabel(it) || "Unknown item";
 }
 function spellListLabel(list) { return LISTS[list] || ("List " + list); }
 function chapterLabel(ch) { return !ch ? "Prologue" : ("Chapter " + ch); }
@@ -1664,9 +1685,9 @@ function quickItemsHTML(m) {
   return usable.map(function (it) {
     var tl = targetingLive();
     var armed = armMatches(tl, it.resref, m.idx);
-    return '<button class="qi' + (armed ? " armed" : "") + '" data-act="arm-item" data-idx="' + m.inventory.indexOf(it) + '" data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(it.name || it.resref) + '" data-icon="' + esc(it.icon || "") + '">'
+    return '<button class="qi' + (armed ? " armed" : "") + '" data-act="arm-item" data-idx="' + m.inventory.indexOf(it) + '" data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(itemLabel(it)) + '" data-icon="' + esc(it.icon || "") + '">'
       + '<span class="qi-slot">' + imgTag(itemIconUrl(it), "") + '</span>'
-      + '<span class="qi-txt"><b>' + esc(it.name || it.resref) + '</b><small>' + esc(slotLabel(it)) + '</small></span>'
+      + '<span class="qi-txt"><b>' + esc(itemLabel(it)) + '</b><small>' + esc(slotLabel(it)) + '</small></span>'
       + '<span class="qi-cnt num">×1</span></button>';
   }).join("");
 }
@@ -1706,7 +1727,7 @@ function mapHTML() {
     var weapons = equippedItems(m).filter(function (it) { return it.slot >= 43 || it.slot === 9; }).slice(0, 3);
     if (weapons.length) {
       var weaponSlots = weapons.map(function (it) {
-        return '<div class="qs disabled" title="Equipped weapon · quick weapon on TV"><div class="qs-slot">' + imgTag(itemIconUrl(it), "") + '</div><div class="qs-lbl">' + esc(it.name || it.resref) + '</div></div>';
+        return '<div class="qs disabled" title="Equipped weapon · quick weapon on TV"><div class="qs-slot">' + imgTag(itemIconUrl(it), "") + '</div><div class="qs-lbl">' + esc(itemLabel(it)) + '</div></div>';
       }).join("");
       quickInner += '<div class="mq-head"><span class="mq-name">' + esc(m.full) + '<small>Quick Weapons · ' + esc(m.cls) + ' ' + m.lvl + '</small></span><span class="tiny">Equipped</span></div>'
         + '<div class="mq-slots">' + weaponSlots + '</div>';
@@ -1967,13 +1988,22 @@ function xpProgress(m) {
 function ledgerHTML(m) {
   if (S.partyTab === "Skills") {
     var rows = [];
-    for (var i = 0; i < (m.skills || []).length; i++) {
-      var v = m.skills[i];
-      if (v) rows.push([i, v]);
+    var named = m.skillsNamed || [];
+    if (named.length) {
+      for (var n = 0; n < named.length; n++) {
+        var row = named[n] || {};
+        var nv = row.value || 0;
+        if (nv) rows.push([row.name || ("Skill " + n), nv]);
+      }
+    } else {
+      for (var i = 0; i < (m.skills || []).length; i++) {
+        var v = m.skills[i];
+        if (v) rows.push(["Skill " + i, v]);
+      }
     }
     if (!rows.length) return '<h3>Skills</h3><div class="jr-empty">No trained skills.</div>';
     return '<h3>Skills</h3>' + rows.slice(0, 24).map(function (r) {
-      return '<div class="led-row"><span class="lk">Skill ' + r[0] + '</span><span class="lv num">' + (r[1] > 0 ? "+" : "") + r[1] + '</span></div>';
+      return '<div class="led-row"><span class="lk">' + esc(r[0]) + '</span><span class="lv num">' + (r[1] > 0 ? "+" : "") + r[1] + '</span></div>';
     }).join("");
   }
   if (S.partyTab === "Details") {
@@ -2088,15 +2118,15 @@ function gearHTML() {
     }
     if (!it) return '<div class="equip-row empty" title="' + esc(label) + ' slot is empty"><div class="equip-slot"></div><span class="slot-name">' + esc(label) + '</span><span class="item-name dim">— Empty slot —</span></div>';
     var sel = S.gearSel === itemKey(it);
-    return '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(label) + '</span><span class="item-name">' + esc(it.name || it.resref) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
+    return '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(label) + '</span><span class="item-name">' + esc(itemLabel(it)) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
   }).join("");
   equipped.forEach(function (it) {
     if (used[itemKey(it)]) return;
     var sel = S.gearSel === itemKey(it);
-    rows += '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(slotLabel(it)) + '</span><span class="item-name">' + esc(it.name || it.resref) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
+    rows += '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(slotLabel(it)) + '</span><span class="item-name">' + esc(itemLabel(it)) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
   });
 
-  var filters = ["All", "Weapons", "Armor", "Accessories", "Potions", "Scrolls"];
+  var filters = ["All", "Weapons", "Armor", "Shields", "Accessories", "Potions", "Scrolls"];
   var chips = filters.map(function (f) {
     return '<button class="chip-btn' + (S.gearFilter === f ? " active" : "") + '" data-act="gear-filter" data-filter="' + f + '">' + f + '</button>';
   }).join("");
@@ -2113,20 +2143,24 @@ function gearHTML() {
   if (selItem) {
     var enc = m.encumbrance;
     var usable = isUsableItem(selItem);
+    var chargesLine = (selItem.charges || 0) > 0 ? '<div class="stat-line"><span class="sk">Charges</span><span class="sv num">' + selItem.charges + '</span></div>' : '';
     var stats = '<div class="stat-line"><span class="sk">Slot</span><span class="sv">' + esc(slotLabel(selItem)) + '</span></div>'
-      + '<div class="stat-line"><span class="sk">Type</span><span class="sv">' + esc(itemCategory(selItem)) + '</span></div>'
+      + '<div class="stat-line"><span class="sk">Type</span><span class="sv">' + esc(itemTypeLabel(selItem)) + '</span></div>'
+      + '<div class="stat-line"><span class="sk">Weight</span><span class="sv num">' + (selItem.weight || 0) + ' lb</span></div>'
+      + '<div class="stat-line"><span class="sk">Value</span><span class="sv num">' + fmtNum(selItem.value || 0) + ' GP</span></div>'
+      + chargesLine
       + '<div class="stat-line"><span class="sk">Carried by</span><span class="sv">' + esc(m.full) + '</span></div>'
       + '<div class="stat-line"><span class="sk">Carry Load</span><span class="sv num">' + enc.weight + ' / ' + enc.max + ' lb</span></div>';
-    detail = '<div class="detail-head plaque p-wide"><span class="dsec">Details</span><span class="dname">' + esc(selItem.name || selItem.resref) + '</span><span class="chip gold">' + esc(itemCategory(selItem)) + '</span></div>'
+    detail = '<div class="detail-head plaque p-wide"><span class="dsec">Details</span><span class="dname">' + esc(itemLabel(selItem)) + '</span><span class="chip gold">' + esc(itemCategory(selItem)) + '</span></div>'
       + '<div class="detail-body slate brass">'
       + '<div class="detail-top"><div class="detail-icon">' + imgTag(itemIconUrl(selItem), "") + '</div><div class="stat-list">' + stats + '</div></div>'
       + '<div class="compare-box"><div class="cb-h">' + (usable ? "Quick item · ready for targeting" : "Equipment · carried by " + esc(m.full)) + '</div><div class="cmp-line"><span class="ck">' + (usable ? "Use it from the Targeting Banner" : "Equipment changes happen on the TV") + '</span></div></div>'
-      + '<div class="lore">' + esc(selItem.name || selItem.resref) + ' — carried by ' + esc(m.full) + ' (' + esc(m.cls) + ' ' + m.lvl + ').</div>'
+      + '<div class="lore">' + esc(itemLabel(selItem)) + ' — carried by ' + esc(m.full) + ' (' + esc(m.cls) + ' ' + m.lvl + ').</div>'
       + '<div class="gear-extra"><div class="enc-impact"><div class="ei-h"><span class="ei-k">Party member encumbrance</span><span class="ei-v">' + enc.weight + ' / <b>' + enc.max + ' lb</b></span></div>'
 )HTML" + R"HTML(      + '<div class="enc-bar"><div class="enc-fill' + (enc.max > 0 && enc.weight > enc.max ? " heavy" : "") + '" style="width:' + (enc.max > 0 ? Math.min(100, Math.round(100 * enc.weight / enc.max)) : 0) + '%"></div></div>'
       + '<div class="ei-note">' + (usable ? "Usable item — use it on the TV with the Targeting Banner." : "Equipment — manage it on the TV.") + '</div></div></div>'
       + '<div class="detail-actions"><button class="btn btn-lrg" disabled title="Equip on the TV">Equip</button>'
-      + (usable && canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-item-detail" data-slot="' + selItem.slot + '" data-resref="' + esc(selItem.resref) + '" data-name="' + esc(selItem.name || selItem.resref) + '" data-icon="' + esc(selItem.icon || "") + '">Use on TV</button>'
+      + (usable && canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-item-detail" data-slot="' + selItem.slot + '" data-resref="' + esc(selItem.resref) + '" data-name="' + esc(itemLabel(selItem)) + '" data-icon="' + esc(selItem.icon || "") + '">Use on TV</button>'
         : '<button class="btn btn-lrg" disabled title="' + (usable ? "Targeting is not available on this screen" : "This item cannot be used for targeting") + '">' + (usable ? "Use on TV" : "Not usable here") + '</button>')
       + '</div></div>';
   } else {
@@ -2482,6 +2516,25 @@ function journalFullTitle(e) {
 function journalChapterLabel(ch) {
   return ch === 0 || ch === undefined ? "Prologue" : (ch === 1 ? "Chapter 1" : "Chapter " + ch);
 }
+function journalTypeLabel(e) {
+  if (e && e.type_label) return String(e.type_label);
+  switch (Number(e && e.type)) {
+    case 1: return "Quest";
+    case 2: return "Quest Complete";
+    case 4: return "User";
+    default: return "Entry";
+  }
+}
+function journalTimeLabel(e) {
+  if (e && e.time_label) return String(e.time_label);
+  var t = Math.max(0, Number(e && e.time) || 0);
+  var day = Math.floor(t / 108000) + 1;
+  var hour = Math.floor((t % 108000) / 4500);
+  return "Day " + day + ", " + (hour < 10 ? "0" + hour : hour) + ":00";
+}
+function journalMetaHTML(e) {
+  return esc(journalChapterLabel(e.chapter || 0)) + ' · ' + esc(journalTypeLabel(e)) + ' · recorded by ' + (e.character === 255 ? "You" : "Party") + ' · ' + esc(journalTimeLabel(e));
+}
 function journalHTML() {
   var s = SNAPSHOT || {};
   var entries = (s.journal || []).map(function (e, i) {
@@ -2506,7 +2559,7 @@ function journalHTML() {
   var rows = list.map(function (e) {
     return '<button class="jrow' + (entry && entry.key === e.key ? " sel" : "") + '" data-act="journal-sel" data-key="' + esc(e.key) + '">'
       + '<div class="jrow-top"><div class="jrt">' + esc(journalTitle(e)) + '</div><span class="chip gold jr-s">' + esc(journalChapterLabel(e.chapter || 0)) + '</span></div>'
-      + '<div class="jrm">' + esc(journalChapterLabel(e.chapter || 0)) + ' · recorded by ' + (e.character === 255 ? "You" : "Party") + '</div></button>';
+      + '<div class="jrm">' + journalMetaHTML(e) + '</div></button>';
   }).join("") || '<div class="jr-empty">No journal entries match your filter.</div>';
   var reader = "";
   if (entry) {
@@ -2517,7 +2570,7 @@ function journalHTML() {
     }).join("");
     reader = '<div class="jr-kicker"><span class="chip gold">' + esc(journalChapterLabel(entry.chapter || 0)) + '</span></div>'
       + '<h2 class="jr-title">' + esc(journalFullTitle(entry)) + '</h2>'
-      + '<div class="jr-meta">' + esc(journalChapterLabel(entry.chapter || 0)) + ' · recorded by ' + (entry.character === 255 ? "You" : "Party") + '</div>'
+      + '<div class="jr-meta">' + journalMetaHTML(entry) + '</div>'
       + '<div class="jr-rule"></div><div class="jr-body">' + body + '</div>'
       + '<div class="jr-pad"></div>';
   } else {
@@ -2757,7 +2810,7 @@ function viewInnerHTML(view) {
     idx: m.idx, id: m.id, present: m.present, name: m.name, full: m.full, cls: m.cls, race: m.race,
     lvl: m.lvl, hp: m.hp, max: m.max, xp: m.xp, gold: m.gold, ac: m.ac, bab: m.bab,
     saves: m.saves, abilities: m.abilities, encumbrance: m.encumbrance, portrait: m.portrait,
-    effects: m.effects, inventory: m.inventory, spells: m.spells, skills: m.skills
+    effects: m.effects, inventory: m.inventory, spells: m.spells, skills: m.skills, skillsNamed: m.skillsNamed
   };
 }
 function targetingKey() {

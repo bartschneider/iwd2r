@@ -71,6 +71,18 @@ struct Item {
     std::string resref;
     std::string name;
     std::string icon;
+    int weight = 0;
+    int value = 0;
+    int charges = 0; // remaining charges/uses of ability 0 when it is charged (0 otherwise)
+    std::string itemType; // weapon, armor, shield, potion, scroll, accessory or other
+    int itemTypeId = 0; // raw CItem::GetItemType()
+    bool equipped = false; // worn/quick slot (0..14) or weapon set slot (43..50)
+};
+
+// One trained skill row: the SKILLS.2DA name and the sprite's derived value.
+struct Skill {
+    std::string name;
+    int value = 0;
 };
 
 // One spell in a party member's spellbook (a known spell, with its memorized
@@ -97,6 +109,8 @@ struct JournalEntry {
     int type = 0;
     int character = 0xFF;
     std::string text;
+    std::string typeLabel; // Entry, Quest, Quest Complete or User
+    std::string timeLabel; // readable in-game day/hour, e.g. "Day 2 · 14:00"
 };
 
 // One active portrait state icon (STATES2 frame, with its display name).
@@ -140,6 +154,7 @@ struct Member {
     int maxWeight = 0;
     std::vector<Effect> effects;
     int skills[64] = {};
+    std::vector<Skill> skillsNamed;
     std::vector<Item> inventory;
     std::vector<Spell> spells;
 };
@@ -222,6 +237,11 @@ struct Snapshot {
 
 // The snapshot as JSON, in platform/state_dump.cpp's style.
 std::string ToJson(const Snapshot& snapshot);
+
+// Human labels for CGameJournalEntry::m_wType (0 entry, 1 quest, 2 done, 4 user)
+// and its m_nTime game clock (milliseconds since the start of the game).
+std::string JournalTypeLabel(int type);
+std::string JournalTimeLabel(int time);
 
 // One parsed HTTP request. Only the request line, the two headers the
 // server cares about and Content-Length are kept; body is filled from the
