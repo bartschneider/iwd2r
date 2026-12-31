@@ -271,6 +271,49 @@ bool WriteHdm(const std::string& name, const std::filesystem::path& file)
     return static_cast<bool>(stream);
 }
 
+struct CommandHandlerGuard {
+    explicit CommandHandlerGuard(CommandHandler handler)
+        : previous(SetCommandHandler(handler))
+    {
+    }
+    ~CommandHandlerGuard() { SetCommandHandler(previous); }
+    CommandHandler previous;
+};
+
+struct AssetDecoderGuard {
+    explicit AssetDecoderGuard(AssetDecoder decoder)
+        : previous(SetAssetDecoder(decoder))
+    {
+    }
+    ~AssetDecoderGuard() { SetAssetDecoder(previous); }
+    AssetDecoder previous;
+};
+
+std::atomic<int> g_countingCommandCalls { 0 };
+
+CommandReply CountingCommandHandler(const Command& command)
+{
+    g_countingCommandCalls.fetch_add(1);
+    CommandReply reply;
+    reply.status = 200;
+    reply.body = CommandReplyJson(true, command.seq);
+    return reply;
+}
+
+std::atomic<int> g_fakeAssetCalls { 0 };
+
+bool FakeAssetDecoder(const AssetRequest&, std::vector<unsigned char>* png, bool* hdUsed)
+{
+    g_fakeAssetCalls.fetch_add(1);
+    if (hdUsed)
+        *hdUsed = false;
+    if (png) {
+        static const unsigned char header[] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+        png->assign(header, header + sizeof(header));
+    }
+    return true;
+}
+
 }
 
 TEST_CASE("companion: the INI keys parse on/off and a port", "[companion]")
@@ -717,25 +760,53 @@ TEST_CASE("companion: command JSON parses, replies encode and the sequence cache
     // Escapes in a string arg still parse.
     REQUIRE(ParseCommand("{\"seq\":2,\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"resref\":\"SPWI\\u0031\\u0031\\u0030\"}}", &command, &error));
     CHECK(command.resref == "SPWI110");
+    // Optional boot id (default empty for old clients).
+    REQUIRE(ParseCommand("{\"seq\":3,\"cmd\":\"target_cancel\"}", &command, &error));
+    CHECK(command.boot.empty());
+    REQUIRE(ParseCommand("{\"seq\":4,\"boot\":\"page-boot-1\",\"cmd\":\"target_cancel\"}", &command, &error));
+    CHECK(command.boot == "page-boot-1");
+    CHECK_FALSE(ParseCommand("{\"seq\":5,\"boot\":7,\"cmd\":\"target_cancel\"}", &command, &error));
 
     CHECK(CommandReplyJson(true, 42) == "{\"ok\":true,\"seq\":42}");
     CHECK(CommandReplyJson(false, 43, "not_world", "no \"world\"") == "{\"ok\":false,\"seq\":43,\"code\":\"not_world\",\"message\":\"no \\\"world\\\"\"}");
 
     SequenceCache cache;
+    SequenceKey cacheKey;
+    cacheKey.boot = "boot-1";
+    cacheKey.seq = 42;
+    cacheKey.cmd = "target_cancel";
+    cacheKey.argsHash = CommandArgsHash(Command());
     int status = 0;
     std::string reply;
-    CHECK_FALSE(cache.Lookup(42, &status, &reply));
-    cache.Record(42, 200, "{\"ok\":true,\"seq\":42}");
-    CHECK(cache.Lookup(42, &status, &reply));
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK_FALSE(cache.Lookup(cacheKey, &status, &reply, t0));
+    cache.Record(cacheKey, 200, "{\"ok\":true,\"seq\":42}", t0);
+    CHECK(cache.Lookup(cacheKey, &status, &reply, t0 + std::chrono::seconds(59)));
     CHECK(status == 200);
     CHECK(reply == "{\"ok\":true,\"seq\":42}");
-    CHECK_FALSE(cache.Lookup(41, &status, &reply));
-    cache.Record(43, 409, "{\"ok\":false,\"seq\":43}");
-    CHECK_FALSE(cache.Lookup(42, &status, &reply));
-    CHECK(cache.Lookup(43, &status, &reply));
+    // Entries expire after 60 s.
+    CHECK_FALSE(cache.Lookup(cacheKey, &status, &reply, t0 + std::chrono::seconds(61)));
+    // Any key component change is a different command (P0-2 collisions).
+    SequenceKey otherSeq = cacheKey;
+    otherSeq.seq = 41;
+    CHECK_FALSE(cache.Lookup(otherSeq, &status, &reply, t0));
+    SequenceKey otherCmd = cacheKey;
+    otherCmd.cmd = "target_arm";
+    CHECK_FALSE(cache.Lookup(otherCmd, &status, &reply, t0));
+    SequenceKey otherBoot = cacheKey;
+    otherBoot.boot = "boot-2";
+    CHECK_FALSE(cache.Lookup(otherBoot, &status, &reply, t0));
+    SequenceKey otherArgs = cacheKey;
+    otherArgs.argsHash = "different";
+    CHECK_FALSE(cache.Lookup(otherArgs, &status, &reply, t0));
+    SequenceKey nextKey = cacheKey;
+    nextKey.seq = 43;
+    cache.Record(nextKey, 409, "{\"ok\":false,\"seq\":43}", t0);
+    CHECK_FALSE(cache.Lookup(cacheKey, &status, &reply, t0));
+    CHECK(cache.Lookup(nextKey, &status, &reply, t0));
     CHECK(status == 409);
     cache.Clear();
-    CHECK_FALSE(cache.Lookup(43, &status, &reply));
+    CHECK_FALSE(cache.Lookup(nextKey, &status, &reply, t0));
 
     // Content-Length is parsed from the request head; the token header still wins.
     HttpRequest request;
@@ -766,6 +837,12 @@ TEST_CASE("companion: command JSON parses, replies encode and the sequence cache
     post.token = "wrong";
     post.body = body;
     response = HandleCommandHttpRequest(post, "secret", false, submit);
+    CHECK(StartsWith(response, "HTTP/1.1 401 Unauthorized\r\n"));
+    // Token is checked before the method rule: a GET with a wrong token is
+    // 401, not 405.
+    HttpRequest wrongTokenGet = post;
+    wrongTokenGet.method = "GET";
+    response = HandleCommandHttpRequest(wrongTokenGet, "secret", false, submit);
     CHECK(StartsWith(response, "HTTP/1.1 401 Unauthorized\r\n"));
 
     post.token = "secret";
@@ -824,6 +901,39 @@ TEST_CASE("companion: the server serves the app and snapshot with the token", "[
     CHECK(response.find("<!doctype html>") != std::string::npos);
 
     SetEnabled(false);
+    CHECK_FALSE(Listening());
+}
+
+TEST_CASE("companion: a stalled client does not delay /api/snapshot or shutdown", "[companion]")
+{
+    CompanionGuard guard;
+    ForgetWorld();
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+    Pump();
+    // Open a connection that sends nothing: it occupies at most one worker
+    // for its 1 s read deadline.
+    net::Handle stalled = net::kInvalid;
+    REQUIRE(net::LoopbackOpen(port, &stalled));
+    const auto start = std::chrono::steady_clock::now();
+    std::string response = HttpGet(port, "/api/snapshot?t=" + token);
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(elapsedMs < 800);
+    net::CloseClient(stalled);
+    // Shutdown stays bounded even with the stalled connection still open.
+    net::Handle stalledTwo = net::kInvalid;
+    REQUIRE(net::LoopbackOpen(port, &stalledTwo));
+    const auto stopStart = std::chrono::steady_clock::now();
+    SetEnabled(false);
+    const auto stopMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - stopStart).count();
+    CHECK(stopMs < 2500);
+    net::CloseClient(stalledTwo);
     CHECK_FALSE(Listening());
 }
 
@@ -1190,6 +1300,245 @@ TEST_CASE("companion: concurrent SampleWorld, ForgetWorld and Pump stay consiste
     SetEnabled(false);
 }
 
+TEST_CASE("companion: concurrent targeting Read vs arm/cancel stays intact", "[companion]")
+{
+    using namespace companion_targeting;
+    ResetForTest();
+    const std::string nameA(256, 'A');
+    const std::string nameB(256, 'B');
+    const std::string iconA(64, 'X');
+    const std::string iconB(64, 'Y');
+    std::atomic<bool> bad { false };
+    std::thread writer([&] {
+        for (int i = 0; i < 20000; ++i) {
+            if (i % 3 == 0) {
+                ResetForTest();
+                continue;
+            }
+            Targeting t;
+            t.armed = true;
+            t.member = i % 6;
+            t.name = (i & 1) ? nameA : nameB;
+            t.icon = (i & 1) ? iconA : iconB;
+            t.targetType = 3;
+            SetArmedForTest(t);
+        }
+        ResetForTest();
+    });
+    auto readerLoop = [&] {
+        for (int i = 0; i < 30000; ++i) {
+            Targeting out;
+            Read(&out);
+            if (!out.armed) {
+                if (!out.name.empty() || !out.icon.empty() || out.member != 0)
+                    bad.store(true);
+                continue;
+            }
+            if (out.member < 0 || out.member >= 6 || out.targetType != 3) {
+                bad.store(true);
+                continue;
+            }
+            const bool a = out.name == nameA && out.icon == iconA;
+            const bool b = out.name == nameB && out.icon == iconB;
+            if (!a && !b)
+                bad.store(true);
+        }
+    };
+    std::thread reader1(readerLoop);
+    std::thread reader2(readerLoop);
+    writer.join();
+    reader1.join();
+    reader2.join();
+    ResetForTest();
+    CHECK_FALSE(bad.load());
+}
+
+TEST_CASE("companion: command sequence cache keys boot, seq, cmd and args", "[companion]")
+{
+    CompanionGuard guard;
+    g_countingCommandCalls.store(0);
+    CommandHandlerGuard handlerGuard(&CountingCommandHandler);
+    ForgetWorld();
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    int port = Port();
+    std::string token = Token();
+    REQUIRE(token.size() == 32);
+    Pump();
+    auto post = [&](const std::string& body) {
+        std::string response;
+        std::atomic<bool> done { false };
+        std::thread client([&] {
+            response = HttpExchange(port, "POST", "/api/command", token, body);
+            done.store(true);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+            Pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        client.join();
+        REQUIRE(done.load());
+        return response;
+    };
+    // First execution.
+    std::string response = post("{\"seq\":1,\"boot\":\"a\",\"cmd\":\"target_cancel\"}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 1);
+    // Exact retry is answered from the cache.
+    response = post("{\"seq\":1,\"boot\":\"a\",\"cmd\":\"target_cancel\"}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 1);
+    // Same seq and boot but a different cmd MUST execute.
+    response = post("{\"seq\":1,\"boot\":\"a\",\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2,\"resref\":\"SPWI110\"}}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 2);
+    // Same seq with a new boot (page reload) MUST execute.
+    response = post("{\"seq\":1,\"boot\":\"b\",\"cmd\":\"target_cancel\"}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 3);
+    // Same seq, boot and cmd but different args MUST execute.
+    response = post("{\"seq\":2,\"boot\":\"c\",\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2,\"resref\":\"SPWI110\"}}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 4);
+    response = post("{\"seq\":2,\"boot\":\"c\",\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2,\"resref\":\"SPWI111\"}}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 5);
+    // SetEnabled clears the cache: the same last key executes again.
+    SetEnabled(false);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    port = Port();
+    token = Token();
+    REQUIRE(token.size() == 32);
+    Pump();
+    response = post("{\"seq\":2,\"boot\":\"c\",\"cmd\":\"target_arm\",\"args\":{\"member\":0,\"kind\":\"spell\",\"list\":5,\"level\":2,\"resref\":\"SPWI111\"}}");
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_countingCommandCalls.load() == 6);
+    SetEnabled(false);
+}
+
+TEST_CASE("companion: a timed-out command reply is dropped and never executed later", "[companion]")
+{
+    CompanionGuard guard;
+    g_countingCommandCalls.store(0);
+    CommandHandlerGuard handlerGuard(&CountingCommandHandler);
+    ForgetWorld();
+    SetCommandTimeoutMsForTest(60);
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+    Pump();
+    std::string response;
+    std::thread client([&] {
+        response = HttpExchange(port, "POST", "/api/command", token, "{\"seq\":90,\"cmd\":\"target_cancel\"}");
+    });
+    client.join();
+    SetCommandTimeoutMsForTest(0);
+    CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+    CHECK(response.find("command not answered") != std::string::npos);
+    for (int i = 0; i < 4; ++i) {
+        Pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    // The expired job was dropped by ProcessPendingCommands: the handler
+    // never ran after the caller was told 503.
+    CHECK(g_countingCommandCalls.load() == 0);
+    SetEnabled(false);
+}
+
+TEST_CASE("companion: asset requests are refused while loading and never decoded", "[companion]")
+{
+    CompanionGuard guard;
+    ForgetWorld();
+    g_fakeReaderCalls.store(0);
+    g_fakeAssetCalls.store(0);
+    SnapshotReaderGuard reader(&FakeSnapshotReader);
+    AssetDecoderGuard decoder(&FakeAssetDecoder);
+    const std::string dir = UniqueTempDir("loading_assets");
+    SetCacheDir(dir);
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+    Pump();
+    const auto start = std::chrono::steady_clock::now();
+    std::string response = HttpGet(port, "/api/asset?t=" + token + "&name=LOADING1");
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+    CHECK(g_fakeAssetCalls.load() == 0);
+    CHECK(elapsedMs < 1500);
+
+    // After a real sample and pump the asset decodes normally.
+    SampleWorld();
+    Pump();
+    std::string okResponse;
+    std::atomic<bool> done { false };
+    std::thread client([&] {
+        okResponse = HttpGet(port, "/api/asset?t=" + token + "&name=LOADING2");
+        done.store(true);
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+        Pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    client.join();
+    REQUIRE(done.load());
+    CHECK(StartsWith(okResponse, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_fakeAssetCalls.load() == 1);
+
+    // ForgetWorld: the next fresh asset request is refused, never decoded.
+    ForgetWorld();
+    response = HttpGet(port, "/api/asset?t=" + token + "&name=LOADING3");
+    CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+    CHECK(g_fakeAssetCalls.load() == 1);
+    SetEnabled(false);
+    SetCacheDir("");
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("companion: asset cache eviction removes the oldest files to the caps", "[companion]")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = UniqueTempDir("evict");
+    fs::create_directories(dir);
+    auto writeFile = [&](const std::string& name, size_t bytes, int ageSeconds) {
+        const fs::path path = fs::path(dir) / name;
+        std::ofstream out(path, std::ios::binary);
+        out << std::string(bytes, 'x');
+        out.close();
+        fs::last_write_time(path, fs::file_time_type::clock::now() - std::chrono::seconds(ageSeconds));
+        return path;
+    };
+    const fs::path a = writeFile("v3_A.png", 10, 400);
+    const fs::path b = writeFile("v3_B.png", 10, 300);
+    const fs::path c = writeFile("v3_C.png", 10, 200);
+    const fs::path d = writeFile("v3_D.png", 10, 100);
+    // File cap: oldest two go, newest two stay.
+    CHECK(EvictAssetCache(dir, 1000000, 2) == 2);
+    CHECK_FALSE(fs::exists(a));
+    CHECK_FALSE(fs::exists(b));
+    CHECK(fs::exists(c));
+    CHECK(fs::exists(d));
+    // Byte cap: c (10) + d (10) + e (50) + f (50) = 120 > 100; drop oldest.
+    const fs::path e = writeFile("v3_E.png", 50, 50);
+    const fs::path f = writeFile("v3_F.png", 50, 10);
+    CHECK(EvictAssetCache(dir, 100, 10) == 2);
+    CHECK_FALSE(fs::exists(c));
+    CHECK_FALSE(fs::exists(d));
+    CHECK(fs::exists(e));
+    CHECK(fs::exists(f));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[companion][data]")
 {
     if (engine_world::DataDir() == nullptr) {
@@ -1329,6 +1678,9 @@ TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[co
     SetPort(0);
     SetEnabled(true);
     REQUIRE(Listening());
+    // P1-7: asset decode is gated on a fresh AI-thread sample, so publish
+    // one before requesting the asset over HTTP.
+    SampleWorld();
     Pump();
     const int assetPort = Port();
     const std::string assetToken = Token();
@@ -1552,6 +1904,11 @@ TEST_CASE("companion: /api/asset requests parse, cache keys separate types and H
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=1,2,3", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=1,2,0,4", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=-1,2,3,4", &request, &error));
+    // Absurd crops are refused (P2-8): x+w > 8192 or y+h > 8192.
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=0,0,8193,10", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=8000,0,200,10", &request, &error));
+    CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&crop=0,8190,10,4", &request, &error));
+    REQUIRE(ParseAssetRequest("name=GUIREC08&type=mos&crop=0,0,8192,8192", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=GUIREC08&type=mos&mask=diamond", &request, &error));
     CHECK_FALSE(ParseAssetRequest("name=MAPICONS&frame=-1", &request, &error));
 
@@ -2080,6 +2437,8 @@ TEST_CASE("companion: the map follows live explored tiles and ignores a stale di
     SetPort(0);
     SetEnabled(true);
     REQUIRE(Listening());
+    // P1-7: publish a fresh sample so the map asset path is active.
+    SampleWorld();
     Pump();
     const int assetPort = Port();
     const std::string assetToken = Token();

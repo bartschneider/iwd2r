@@ -14,6 +14,11 @@ namespace platform::companion::net {
 using Handle = int64_t;
 constexpr Handle kInvalid = -1;
 
+// Per-connection deadlines (P1-6): a stalled client cannot hold a worker
+// past these.
+constexpr int kReadTimeoutMs = 1000;
+constexpr int kWriteTimeoutMs = 2000;
+
 // A listening socket on 127.0.0.1. Accepts one client at a time.
 struct Listener {
     Handle socket = kInvalid;
@@ -48,6 +53,10 @@ void CloseClient(Handle client);
 // Tests only: connects to 127.0.0.1:port, sends request, reads the whole
 // response until the server closes.
 bool LoopbackExchange(int port, const std::string& request, std::string* response);
+
+// Tests only: opens a TCP connection to 127.0.0.1:port and returns its handle
+// without sending anything (a stalled client); false on failure.
+bool LoopbackOpen(int port, Handle* client);
 
 // ---- UDP (the companion gamepad transport, platform/companion_pad.cpp) -----
 

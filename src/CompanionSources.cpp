@@ -99,7 +99,11 @@ private:
 
 bool IsExplored(CGameArea* area, const CPoint& pos)
 {
+    // Same lock the explored count (ReadArea) and the asset decoder take:
+    // the AI thread reads the live visibility mask while the main thread can
+    // update it.
     CVisibilityMap& visibility = area->m_visibility;
+    CSingleLock mapLock(&visibility.m_critSect, TRUE);
     if (!visibility.m_pMap)
         return false;
     return visibility.IsTileExplored(visibility.PointToTile(pos)) != FALSE;

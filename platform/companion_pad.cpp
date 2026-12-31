@@ -94,6 +94,9 @@ namespace {
         std::chrono::steady_clock::time_point lastStateTime {};
         bool havePeer = false;
         net::UdpPeer peer;
+        std::chrono::steady_clock::time_point lastPeerTime {};
+        uint32_t acceptedStates = 0;
+        HapticObserver hapticObserver = nullptr;
     };
 
     Runtime& R()
@@ -114,6 +117,14 @@ namespace {
         r.lastStateTime = std::chrono::steady_clock::time_point();
         r.havePeer = false;
         r.peer = net::UdpPeer();
+        r.lastPeerTime = std::chrono::steady_clock::time_point();
+        r.acceptedStates = 0;
+    }
+
+    bool SamePeer(const net::UdpPeer& a, const net::UdpPeer& b)
+    {
+        return a.length == b.length && a.length > 0
+            && std::memcmp(a.storage, b.storage, a.length) == 0;
     }
 
     void CloseSocket(Runtime& r)
@@ -123,7 +134,8 @@ namespace {
         ResetState(r);
     }
 
-    void HandleHello(Runtime& r, const Packet& packet, const net::UdpPeer& from)
+    void HandleHello(Runtime& r, const Packet& packet, const net::UdpPeer& from,
+        std::chrono::steady_clock::time_point now)
     {
         // Constant-time compare against the P3 per-run token; a wrong token
         // gets no ack and changes nothing.
@@ -134,6 +146,7 @@ namespace {
         r.session = NewSessionId();
         r.havePeer = true;
         r.peer = from;
+        r.lastPeerTime = now;
         std::vector<uint8_t> reply;
         HelloAck ack;
         ack.nonce = packet.hello.nonce;
@@ -149,6 +162,13 @@ namespace {
         const State& state = packet.state;
         if (!r.haveSession || state.session != r.session)
             return;
+        // Peer pinning (P2-4): only the HELLO source address steers the pad
+        // while it is fresh; after the idle timeout a new source may re-pin.
+        if (r.havePeer && !SamePeer(from, r.peer)) {
+            const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(now - r.lastPeerTime).count();
+            if (idle <= kTimeoutMs)
+                return;
+        }
         if (r.haveSeq && !SequenceNewer(state.seq, r.lastSeq))
             return;
         r.haveSeq = true;
@@ -159,6 +179,20 @@ namespace {
         r.lastStateTime = now;
         r.havePeer = true;
         r.peer = from;
+        r.lastPeerTime = now;
+        ++r.acceptedStates;
+        // Heartbeat (P0-3 PC half): every 8th accepted STATE (~133 ms at
+        // 60 Hz) a zero-motor HAPTIC with ack_seq = newest accepted seq, so
+        // the Android shell sees PC liveness and restarts.
+        if (r.acceptedStates % 8 == 0) {
+            Haptic beat;
+            beat.ackSeq = state.seq;
+            beat.motorLeft = 0;
+            beat.motorRight = 0;
+            beat.durationMs = 0;
+            beat.reserved = 0;
+            SendHaptic(beat);
+        }
     }
 
     void HandleDatagram(Runtime& r, const uint8_t* data, size_t size, const net::UdpPeer& from,
@@ -169,7 +203,7 @@ namespace {
             return;
         switch (packet.type) {
         case PacketType::Hello:
-            HandleHello(r, packet, from);
+            HandleHello(r, packet, from, now);
             break;
         case PacketType::State:
             HandleState(r, packet, from, now);
@@ -463,6 +497,7 @@ int BoundPort() { return R().boundPort; }
 void ResetForTest()
 {
     ResetState(R());
+    R().hapticObserver = nullptr;
 }
 
 bool PollUdpPad(gamepad::PadState* pad, bool* connected)
@@ -507,7 +542,33 @@ bool SendHaptic(const Haptic& haptic)
     std::vector<uint8_t> packet;
     if (!EncodeHaptic(haptic, &packet))
         return false;
+    if (r.hapticObserver)
+        r.hapticObserver(haptic);
     return net::UdpSendToPeer(r.socket, r.peer, packet.data(), packet.size());
+}
+
+bool EmitPulse(uint8_t motorLeft, uint8_t motorRight, uint16_t durationMs)
+{
+    Runtime& r = R();
+    if (!r.enabled || !r.havePeer || !r.connected || !r.haveState || r.socket.socket == net::kInvalid
+        || platform::replay::Active())
+        return false;
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - r.lastStateTime).count();
+    if (elapsed > kTimeoutMs)
+        return false;
+    Haptic haptic;
+    haptic.ackSeq = r.lastSeq;
+    haptic.motorLeft = motorLeft;
+    haptic.motorRight = motorRight;
+    haptic.durationMs = durationMs;
+    haptic.reserved = 0;
+    return SendHaptic(haptic);
+}
+
+void SetHapticObserverForTest(HapticObserver observer)
+{
+    R().hapticObserver = observer;
 }
 
 } // namespace platform::companion_pad

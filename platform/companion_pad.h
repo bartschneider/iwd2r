@@ -22,16 +22,23 @@
 //                        (M1), 15 right back paddle (M2); 16..31 zero.
 //   HAPTIC     16 bytes: header, uint16 ack_seq, uint8 motor_left,
 //                        motor_right, uint16 duration_ms, uint16 reserved.
-//                        PC -> pad; v1 ships the codec and a zero-rate
-//                        sender. No retransmission and no ack.
+//                        PC -> pad. The PC sends a zero-motor heartbeat
+//                        (ack_seq = newest accepted STATE seq) on every 8th
+//                        accepted STATE (~133 ms at 60 Hz) so the Android
+//                        shell can detect a PC restart or Wi-Fi drop, and
+//                        best-effort pulses for targeting confirm/cancel/cast
+//                        and combat damage while a paired pad is connected.
+//                        No retransmission and no ack.
 //
 // Receiver rules: newest seq wins (16-bit wrap comparison), older and
 // duplicate packets are dropped; STATE must carry the current session; the
 // newest STATE is sampled once per gamepad::Pump (jitter collapses to the
 // newest); 250 ms without STATE marks the pad disconnected, the same
-// transition as unplugging the SDL pad; replies go to the source address of
-// the newest HELLO/STATE. Axes run through gamepad::Normalize on receive so a
-// true SDL pad and a UDP pad with the same raw values give the same PadState.
+// transition as unplugging the SDL pad; replies and haptics go to the pinned
+// HELLO source address (a STATE from another source is ignored until the
+// idle timeout, then re-pins). Axes run through gamepad::Normalize on receive
+// so a true SDL pad and a UDP pad with the same raw values give the same
+// PadState.
 #pragma once
 
 #include "platform/gamepad.h"
@@ -163,9 +170,18 @@ int BoundPort();
 // the replay mode nothing is polled.
 bool PollUdpPad(gamepad::PadState* pad, bool* connected);
 
-// Sends one HAPTIC packet to the peer that sent the newest HELLO/STATE. v1
-// has no haptic events in the pad path (zero-rate sender); best effort.
+// Sends one HAPTIC packet to the pinned peer that sent HELLO. Best effort.
 bool SendHaptic(const Haptic& haptic);
+
+// Sends a pulse HAPTIC (ack_seq = newest accepted STATE seq, motor values
+// 0..255, duration_ms) only while a paired pad is connected and fresh.
+// Best effort; false when no pad is connected.
+bool EmitPulse(uint8_t motorLeft, uint8_t motorRight, uint16_t durationMs);
+
+// Tests only: observes every HAPTIC packet emitted through SendHaptic (the
+// 8th-STATE heartbeat and pulses) before the socket send. nullptr clears.
+using HapticObserver = void (*)(const Haptic& haptic);
+void SetHapticObserverForTest(HapticObserver observer);
 
 // Tests only: forget pairing, sequence and liveness state (keeps the socket).
 void ResetForTest();

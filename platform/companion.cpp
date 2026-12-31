@@ -1,6 +1,7 @@
 #include "platform/companion.h"
 
 #include "platform/companion_net.h"
+#include "platform/companion_pad.h"
 #include "platform/companion_ui.h"
 #include "platform/portraits.h"
 #include "platform/replay.h"
@@ -39,6 +40,8 @@ namespace {
     struct CommandJob {
         Command command;
         bool done = false;
+        bool expired = false;
+        bool started = false;
         CommandReply reply;
     };
 
@@ -67,6 +70,7 @@ namespace {
         std::deque<std::shared_ptr<CommandJob>> pendingCommands;
         std::condition_variable commandCv;
         SequenceCache sequenceCache;
+        int commandTimeoutMs = 5000;
         std::string cacheDir;
         // Guarded by mutex for reads, written by the main thread.
         bool enabled = false;
@@ -86,6 +90,15 @@ namespace {
         // Main thread only.
         std::chrono::steady_clock::time_point lastPump {};
         bool havePump = false;
+        // Map re-encode throttle (P1-7): the HTTP map path reuses the last
+        // PNG for the same area for at most 2 s while walking.
+        bool haveLastMap = false;
+        std::string lastMapName;
+        std::vector<unsigned char> lastMapPng;
+        std::chrono::steady_clock::time_point lastMapTime {};
+        // Damage pulse diff (P1-8): the combat log lines last seen.
+        std::vector<std::string> lastCombatLog;
+        bool haveCombatLog = false;
     };
 
     Runtime& R()
@@ -236,6 +249,17 @@ namespace {
 
     // ---- Asset decode cache (platform thread side) -------------------------
 
+    bool LooksLikeDamage(const std::string& line)
+    {
+        std::string lower;
+        lower.reserve(line.size());
+        for (const char ch : line)
+            lower += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return lower.find("damage") != std::string::npos
+            || lower.find("took") != std::string::npos
+            || lower.find("crit") != std::string::npos;
+    }
+
     std::string DefaultCacheDir()
     {
         namespace fs = std::filesystem;
@@ -354,12 +378,38 @@ namespace {
             const std::string& key = jobEntry.first;
             const std::shared_ptr<AssetJob>& job = jobEntry.second;
             std::vector<unsigned char> png;
-            const bool ok = decoder(job->request, &png) && !png.empty();
+            bool hdUsed = false;
+            bool ok = false;
+            const auto now = std::chrono::steady_clock::now();
+            bool decoded = false;
+            const bool map = job->request.type == "map";
+            if (map && r.haveLastMap && !r.lastMapPng.empty()
+                && now - r.lastMapTime < std::chrono::milliseconds(2000)
+                && (job->request.name.empty() || job->request.name == r.lastMapName)) {
+                // Walking changes the explored hash every step: do not burn
+                // the main thread re-encoding the whole map at 4x more often
+                // than every 2 s for the same area.
+                png = r.lastMapPng;
+                ok = true;
+            } else {
+                decoded = true;
+                ok = decoder(job->request, &png, &hdUsed) && !png.empty();
+            }
             // The area map carries live fog of war: never write it to the
             // disk cache, which is keyed only by resource name. The decoder
-            // keeps its own single latest (area, explored, PNG) entry.
-            if (ok && job->request.type != "map")
-                WriteFileBytes(CachePath(dir, key), png);
+            // keeps its own black-mask/final-PNG cache.
+            if (ok && map && decoded) {
+                r.haveLastMap = true;
+                r.lastMapName = job->request.name;
+                r.lastMapPng = png;
+                r.lastMapTime = std::chrono::steady_clock::now();
+            } else if (ok && !map) {
+                // Key on the actual HD outcome (P2-9): a 1x CRC fallback must
+                // not be stamped _hd.
+                const std::string actualKey = AssetCacheKey(job->request, hdUsed);
+                if (WriteFileBytes(CachePath(dir, actualKey), png))
+                    EvictAssetCache(dir, kAssetCacheMaxBytes, kAssetCacheMaxFiles);
+            }
             {
                 std::lock_guard<std::mutex> lock(r.mutex);
                 job->ok = ok;
@@ -374,7 +424,8 @@ namespace {
     }
 
     // Runs at most one queued command on the main thread. The server thread
-    // is waiting on commandCv until this fills in the reply.
+    // is waiting on commandCv until this fills in the reply. Jobs whose reply
+    // timed out (P2-6) are marked expired and dropped without executing.
     void ProcessPendingCommands(Runtime& r)
     {
         std::shared_ptr<CommandJob> job;
@@ -382,9 +433,21 @@ namespace {
         {
             std::lock_guard<std::mutex> lock(r.mutex);
             handler = r.commandHandler;
-            if (!r.pendingCommands.empty()) {
-                job = r.pendingCommands.front();
+            while (!r.pendingCommands.empty()) {
+                std::shared_ptr<CommandJob> candidate = r.pendingCommands.front();
                 r.pendingCommands.pop_front();
+                if (candidate->expired) {
+                    if (!candidate->done) {
+                        candidate->done = true;
+                        candidate->reply.status = 503;
+                        candidate->reply.body = CommandReplyJson(false, candidate->command.seq, "not_ready", "command not answered");
+                    }
+                    r.commandCv.notify_all();
+                    continue;
+                }
+                candidate->started = true;
+                job = candidate;
+                break;
             }
         }
         if (!job)
@@ -437,19 +500,34 @@ namespace {
             dir = CacheDirOf(r);
             decoder = r.assetDecoder;
         }
-        const std::string key = AssetCacheKey(request, AssetIsHd(request));
+        const bool predictedHd = AssetIsHd(request);
+        const std::string key = AssetCacheKey(request, predictedHd);
         std::string cached;
         // Map PNGs are live (fog of war changes while the party walks): never
         // read a stale per-area file from disk; the decoder answers from its
         // live mask and in-memory latest result cache.
-        if (request.type != "map" && ReadFileBytes(CachePath(dir, key), &cached))
-            return { 200, cached, "" };
+        if (request.type != "map") {
+            if (ReadFileBytes(CachePath(dir, key), &cached))
+                return { 200, cached, "" };
+            // A decoder can fall back to 1x even when the HD pack has the
+            // resource (CRC mismatch): that outcome was cached without _hd.
+            if (predictedHd) {
+                const std::string plainKey = AssetCacheKey(request, false);
+                if (plainKey != key && ReadFileBytes(CachePath(dir, plainKey), &cached))
+                    return { 200, cached, "" };
+            }
+        }
         if (!decoder)
             return { 503, "", "asset decoder unavailable" };
 
         std::shared_ptr<AssetJob> job;
         {
             std::lock_guard<std::mutex> lock(r.mutex);
+            // Loading (no fresh SampleWorld yet, or after ForgetWorld): never
+            // queue a decode the main thread will not run; answer cleanly at
+            // once instead of holding the client for 5 s.
+            if (!r.publishedHaveSample)
+                return { 503, "", "asset not ready" };
             const auto it = r.pendingAssets.find(key);
             if (it == r.pendingAssets.end()) {
                 job = std::make_shared<AssetJob>();
@@ -538,11 +616,16 @@ namespace {
     // Sends one parsed command to the main thread and waits for its reply.
     CommandReply SubmitCommand(Runtime& r, const Command& command)
     {
+        SequenceKey key;
+        key.boot = command.boot;
+        key.seq = command.seq;
+        key.cmd = command.cmd;
+        key.argsHash = CommandArgsHash(command);
         if (command.hasSeq) {
             std::lock_guard<std::mutex> lock(r.mutex);
             int status = 200;
             std::string cached;
-            if (r.sequenceCache.Lookup(command.seq, &status, &cached)) {
+            if (r.sequenceCache.Lookup(key, &status, &cached)) {
                 CommandReply reply;
                 reply.status = status;
                 reply.body = cached;
@@ -551,23 +634,33 @@ namespace {
         }
         std::shared_ptr<CommandJob> job = std::make_shared<CommandJob>();
         job->command = command;
+        int timeoutMs = 5000;
         {
             std::lock_guard<std::mutex> lock(r.mutex);
+            timeoutMs = r.commandTimeoutMs;
             r.pendingCommands.push_back(job);
         }
+        if (timeoutMs < 1)
+            timeoutMs = 1;
         {
             std::unique_lock<std::mutex> lock(r.mutex);
-            r.commandCv.wait_for(lock, std::chrono::milliseconds(5000), [&] {
+            r.commandCv.wait_for(lock, std::chrono::milliseconds(timeoutMs), [&] {
                 return job->done || r.stop.load() || !r.enabled;
             });
+            bool timedOut = false;
             if (!job->done) {
+                // P2-6: cancel a job the main thread has not started so it is
+                // dropped in ProcessPendingCommands instead of executing
+                // silently after the caller was told 503.
+                timedOut = true;
+                if (!job->started)
+                    job->expired = true;
                 job->done = true;
                 job->reply.status = 503;
                 job->reply.body = CommandReplyJson(false, command.seq, "not_ready", "command not answered");
             }
-            if (command.hasSeq) {
-                r.sequenceCache.Record(command.seq, job->reply.status, job->reply.body);
-            }
+            if (command.hasSeq && !timedOut)
+                r.sequenceCache.Record(key, job->reply.status, job->reply.body);
             return job->reply;
         }
     }
@@ -587,35 +680,42 @@ namespace {
         if (!ParseHttpRequest(headOnly, &request)) {
             response = BuildHttpResponse(400, "application/json", "{\"error\":\"bad request\"}", false);
         } else {
-            if (request.contentLength > 0) {
-                if (body.size() < request.contentLength && !net::ReadMore(client, request.contentLength - body.size(), &body)) {
-                    net::SendAll(client, BuildHttpResponse(400, "application/json", "{\"error\":\"bad request\"}", false));
-                    net::CloseClient(client);
-                    return;
-                }
-                if (body.size() > request.contentLength)
-                    body.resize(request.contentLength);
-            } else {
-                body.clear();
-            }
-            request.body = body;
-            std::string snapshot;
-            bool replay = true;
             std::string token;
             {
                 std::lock_guard<std::mutex> lock(r.mutex);
-                snapshot = r.snapshotJson;
-                replay = r.replay;
                 token = r.token;
             }
-            if (request.path == "/api/command") {
-                const CommandSubmit submit = [&r](const HttpRequest&, const Command& command) {
-                    return SubmitCommand(r, command);
-                };
-                response = HandleCommandHttpRequest(request, token, replay, submit);
+            // Token first: an unauthenticated request never has its body read
+            // and never learns the method rules (405 before 401 is gone).
+            if (!TokenMatches(token, request.token)) {
+                response = BuildHttpResponse(401, "application/json", "{\"error\": \"unauthorized\"}",
+                    request.method == "HEAD");
+            } else if (request.contentLength > 0
+                && body.size() < request.contentLength
+                && !net::ReadMore(client, request.contentLength - body.size(), &body)) {
+                net::SendAll(client, BuildHttpResponse(400, "application/json", "{\"error\":\"bad request\"}", false));
+                net::CloseClient(client);
+                return;
             } else {
-                const AssetLookup assets = [&r](const AssetRequest& asset) { return ResolveAsset(r, asset); };
-                response = HandleHttpRequest(request, token, snapshot, replay, assets);
+                if (body.size() > request.contentLength)
+                    body.resize(request.contentLength);
+                request.body = body;
+                std::string snapshot;
+                bool replay = true;
+                {
+                    std::lock_guard<std::mutex> lock(r.mutex);
+                    snapshot = r.snapshotJson;
+                    replay = r.replay;
+                }
+                if (request.path == "/api/command") {
+                    const CommandSubmit submit = [&r](const HttpRequest&, const Command& command) {
+                        return SubmitCommand(r, command);
+                    };
+                    response = HandleCommandHttpRequest(request, token, replay, submit);
+                } else {
+                    const AssetLookup assets = [&r](const AssetRequest& asset) { return ResolveAsset(r, asset); };
+                    response = HandleHttpRequest(request, token, snapshot, replay, assets);
+                }
             }
         }
         net::SendAll(client, response);
@@ -624,12 +724,60 @@ namespace {
 
     void ServerMain(Runtime& r, net::Listener listener)
     {
+        // Small bounded worker pool (P1-6): a stalled connection occupies at
+        // most one worker for its 1 s read deadline and cannot stall
+        // /api/snapshot, the accept loop or SetEnabled(false)'s join.
+        constexpr size_t kWorkers = 4;
+        struct WorkerPool {
+            std::mutex mutex;
+            std::condition_variable cv;
+            std::deque<net::Handle> clients;
+            bool stopping = false;
+        } pool;
+        std::vector<std::thread> workers;
+        workers.reserve(kWorkers);
+        for (size_t i = 0; i < kWorkers; ++i) {
+            workers.emplace_back([&r, &pool] {
+                for (;;) {
+                    net::Handle client = net::kInvalid;
+                    {
+                        std::unique_lock<std::mutex> lock(pool.mutex);
+                        pool.cv.wait(lock, [&pool] { return pool.stopping || !pool.clients.empty(); });
+                        if (pool.clients.empty()) {
+                            if (pool.stopping)
+                                return;
+                            continue;
+                        }
+                        client = pool.clients.front();
+                        pool.clients.pop_front();
+                    }
+                    ServeConnection(r, client);
+                }
+            });
+        }
         while (!r.stop.load()) {
             const net::Handle client = listener.accept(100);
-            if (client != net::kInvalid)
-                ServeConnection(r, client);
+            if (client != net::kInvalid) {
+                {
+                    std::lock_guard<std::mutex> lock(pool.mutex);
+                    pool.clients.push_back(client);
+                }
+                pool.cv.notify_one();
+            }
         }
         listener.Close();
+        {
+            std::lock_guard<std::mutex> lock(pool.mutex);
+            pool.stopping = true;
+            for (const net::Handle pending : pool.clients)
+                net::CloseClient(pending);
+            pool.clients.clear();
+        }
+        pool.cv.notify_all();
+        for (std::thread& worker : workers) {
+            if (worker.joinable())
+                worker.join();
+        }
     }
 
     bool StartServer(Runtime& r)
@@ -1048,6 +1196,12 @@ bool ParseCommand(const std::string& body, Command* command, std::string* error)
     if (!cmd || cmd->type != JsonValue::Type::String || cmd->string.empty())
         return fail("missing cmd");
     command->cmd = cmd->string;
+    const JsonValue* boot = FindField(root, "boot");
+    if (boot) {
+        if (boot->type != JsonValue::Type::String)
+            return fail("invalid boot");
+        command->boot = boot->string;
+    }
 
     if (command->cmd == "target_cancel")
         return true;
@@ -1102,9 +1256,48 @@ std::string CommandReplyJson(bool ok, int64_t seq, const std::string& code, cons
     return out + "}";
 }
 
-bool SequenceCache::Lookup(int64_t seq, int* statusOut, std::string* replyOut) const
+bool SequenceKey::operator==(const SequenceKey& other) const
 {
-    if (!have || seq != lastSeq)
+    return boot == other.boot && seq == other.seq && cmd == other.cmd && argsHash == other.argsHash;
+}
+
+std::string CommandArgsHash(const Command& command)
+{
+    // FNV-1a 64-bit over the canonical argument tuple.
+    uint64_t hash = 1469598103934665603ull;
+    auto mixByte = [&hash](unsigned char value) {
+        hash ^= value;
+        hash *= 1099511628211ull;
+    };
+    auto mixString = [&](const std::string& text) {
+        for (const char ch : text)
+            mixByte(static_cast<unsigned char>(ch));
+        mixByte(0xFFu);
+    };
+    auto mixInt = [&](long long value) {
+        const std::string text = std::to_string(value);
+        mixString(text);
+    };
+    mixString(command.kind);
+    mixString(command.resref);
+    mixInt(command.member);
+    mixInt(command.list);
+    mixInt(command.level);
+    mixInt(command.slot);
+    static const char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(16);
+    for (int shift = 60; shift >= 0; shift -= 4)
+        out += kHex[(hash >> shift) & 0xF];
+    return out;
+}
+
+bool SequenceCache::Lookup(const SequenceKey& lookupKey, int* statusOut, std::string* replyOut,
+    std::chrono::steady_clock::time_point now) const
+{
+    if (!have || !(key == lookupKey))
+        return false;
+    if (now - recordedAt > std::chrono::milliseconds(kExpireMs))
         return false;
     if (statusOut)
         *statusOut = status;
@@ -1113,20 +1306,79 @@ bool SequenceCache::Lookup(int64_t seq, int* statusOut, std::string* replyOut) c
     return true;
 }
 
-void SequenceCache::Record(int64_t seq, int statusCode, const std::string& replyBody)
+void SequenceCache::Record(const SequenceKey& recordKey, int statusCode, const std::string& replyBody,
+    std::chrono::steady_clock::time_point now)
 {
     have = true;
-    lastSeq = seq;
+    key = recordKey;
     status = statusCode;
     reply = replyBody;
+    recordedAt = now;
 }
 
 void SequenceCache::Clear()
 {
     have = false;
-    lastSeq = 0;
+    key = SequenceKey();
     status = 200;
     reply.clear();
+    recordedAt = std::chrono::steady_clock::time_point();
+}
+
+int EvictAssetCache(const std::string& dir, size_t maxBytes, size_t maxFiles)
+{
+    namespace fs = std::filesystem;
+    if (dir.empty())
+        return 0;
+    struct Entry {
+        fs::path path;
+        uintmax_t size = 0;
+        fs::file_time_type mtime {};
+    };
+    std::vector<Entry> entries;
+    std::error_code ec;
+    fs::directory_iterator it(dir, ec);
+    if (ec)
+        return 0;
+    const fs::directory_iterator end;
+    for (; it != end; it.increment(ec)) {
+        if (ec)
+            break;
+        std::error_code entryEc;
+        if (!it->is_regular_file(entryEc) || entryEc)
+            continue;
+        if (it->path().extension() != ".png")
+            continue;
+        Entry entry;
+        entry.path = it->path();
+        entry.size = it->file_size(entryEc);
+        if (entryEc)
+            continue;
+        entry.mtime = it->last_write_time(entryEc);
+        if (entryEc)
+            continue;
+        entries.push_back(std::move(entry));
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        if (a.mtime != b.mtime)
+            return a.mtime < b.mtime;
+        return a.path < b.path;
+    });
+    size_t total = 0;
+    for (const Entry& entry : entries)
+        total += static_cast<size_t>(entry.size);
+    size_t removed = 0;
+    for (const Entry& entry : entries) {
+        if (entries.size() - removed <= maxFiles && total <= maxBytes)
+            break;
+        std::error_code removeEc;
+        fs::remove(entry.path, removeEc);
+        if (!removeEc) {
+            ++removed;
+            total = total >= static_cast<size_t>(entry.size) ? total - static_cast<size_t>(entry.size) : 0;
+        }
+    }
+    return static_cast<int>(removed);
 }
 
 std::string GenerateToken()
@@ -1398,6 +1650,9 @@ bool ParseAssetRequest(const std::string& query, AssetRequest* request, std::str
         }
         if (parts[2] <= 0 || parts[3] <= 0)
             return fail("bad crop");
+        if (static_cast<long long>(parts[0]) + parts[2] > 8192
+            || static_cast<long long>(parts[1]) + parts[3] > 8192)
+            return fail("bad crop");
         request->hasCrop = true;
         request->cropX = parts[0];
         request->cropY = parts[1];
@@ -1460,10 +1715,11 @@ std::string BuildHttpResponse(int status, const char* contentType, const std::st
 std::string HandleCommandHttpRequest(const HttpRequest& request, const std::string& expectedToken,
     bool replayActive, const CommandSubmit& submit)
 {
-    if (request.method != "POST")
-        return BuildHttpResponse(405, "application/json", "{\"error\": \"method not allowed\"}", false, "POST");
+    // Token first: a missing/wrong token always answers 401, never 405.
     if (!TokenMatches(expectedToken, request.token))
         return BuildHttpResponse(401, "application/json", "{\"error\": \"unauthorized\"}", false);
+    if (request.method != "POST")
+        return BuildHttpResponse(405, "application/json", "{\"error\": \"method not allowed\"}", false, "POST");
     if (replayActive)
         return BuildHttpResponse(503, "application/json", "{\"error\": \"replay active\"}", false);
     Command command;
@@ -1483,10 +1739,11 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
     const std::string& snapshotJson, bool replayActive, const AssetLookup& assetLookup)
 {
     const bool head = request.method == "HEAD";
-    if (request.method != "GET" && !head)
-        return BuildHttpResponse(405, "application/json", "{\"error\": \"method not allowed\"}", false);
+    // Token first: a missing/wrong token always answers 401, never 405.
     if (!TokenMatches(expectedToken, request.token))
         return BuildHttpResponse(401, "application/json", "{\"error\": \"unauthorized\"}", head);
+    if (request.method != "GET" && !head)
+        return BuildHttpResponse(405, "application/json", "{\"error\": \"method not allowed\"}", false);
     if (request.path == "/")
         return BuildHttpResponse(200, "text/html; charset=utf-8", WebAppHtml(), head);
     if (request.path == "/api/snapshot") {
@@ -1527,10 +1784,20 @@ SnapshotReader SetSnapshotReader(SnapshotReader reader)
     return previous;
 }
 
-void SetCommandHandler(CommandHandler handler)
+CommandHandler SetCommandHandler(CommandHandler handler)
 {
-    std::lock_guard<std::mutex> lock(R().mutex);
-    R().commandHandler = handler;
+    Runtime& r = R();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    CommandHandler previous = r.commandHandler;
+    r.commandHandler = handler;
+    return previous;
+}
+
+void SetCommandTimeoutMsForTest(int timeoutMs)
+{
+    Runtime& r = R();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.commandTimeoutMs = (timeoutMs >= 1 && timeoutMs <= 60000) ? timeoutMs : 5000;
 }
 
 void SetStateTicker(StateTicker ticker)
@@ -1553,10 +1820,13 @@ bool ReadSnapshotTest(Snapshot* snapshot)
     return true;
 }
 
-void SetAssetDecoder(AssetDecoder decoder)
+AssetDecoder SetAssetDecoder(AssetDecoder decoder)
 {
-    std::lock_guard<std::mutex> lock(R().mutex);
-    R().assetDecoder = decoder;
+    Runtime& r = R();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    AssetDecoder previous = r.assetDecoder;
+    r.assetDecoder = decoder;
+    return previous;
 }
 
 bool DecodeAssetRequestTest(const AssetRequest& request, std::vector<unsigned char>* png)
@@ -1571,7 +1841,8 @@ bool DecodeAssetRequestTest(const AssetRequest& request, std::vector<unsigned ch
     if (!decoder)
         return false;
     png->clear();
-    return decoder(request, png) && !png->empty();
+    bool hdUsed = false;
+    return decoder(request, png, &hdUsed) && !png->empty();
 }
 
 bool DecodeAssetTest(const std::string& raw, std::vector<unsigned char>* png)
@@ -1658,6 +1929,11 @@ void SetEnabled(bool enabled)
             CancelPendingCommandsLocked(r, 503, "not_ready", "companion stopped");
             r.sequenceCache.Clear();
         }
+        r.haveLastMap = false;
+        r.lastMapName.clear();
+        r.lastMapPng.clear();
+        r.haveCombatLog = false;
+        r.lastCombatLog.clear();
         // Unconditional: a SampleWorld already past its Running check must not
         // leave a sample behind for the next enable (N1).
         ClearSample(r);
@@ -1692,6 +1968,11 @@ void SetEnabled(bool enabled)
         const std::string lan = net::LocalIpv4();
         host = lan.empty() ? std::string("0.0.0.0") : lan;
     }
+    r.haveLastMap = false;
+    r.lastMapName.clear();
+    r.lastMapPng.clear();
+    r.haveCombatLog = false;
+    r.lastCombatLog.clear();
     std::lock_guard<std::mutex> lock(r.mutex);
     r.enabled = true;
     r.replay = true;
@@ -1742,10 +2023,10 @@ void ForgetWorld()
     Runtime& r = R();
     ClearSample(r);
     // Stop serving the pre-load snapshot at once; the next Pump publishes the
-    // loading state (publishedHaveSample keeps that publish from throttling).
+    // loading state. Asset requests also see the loading state immediately.
     std::lock_guard<std::mutex> lock(r.mutex);
-    if (r.publishedHaveSample)
-        r.snapshotJson.clear();
+    r.publishedHaveSample = false;
+    r.snapshotJson.clear();
 }
 
 void Pump()
@@ -1783,11 +2064,6 @@ void Pump()
         std::lock_guard<std::mutex> lock(r.mutex);
         r.replay = false;
     }
-    // Asset requests wait for the main thread: decode them every pump, not
-    // only on the snapshot's 250 ms cadence. At most one queued command
-    // runs per pump, on the main thread.
-    ProcessPendingAssets(r);
-    ProcessPendingCommands(r);
     Snapshot snapshot;
     bool haveSample = false;
     uint64_t epoch = 0;
@@ -1797,6 +2073,41 @@ void Pump()
         epoch = r.sampleEpoch;
         if (haveSample)
             snapshot = r.sample;
+    }
+    // P1-7: asset decode runs on the main thread only after a fresh sample
+    // exists (not while loading, replay or before the first SampleWorld).
+    // During loading pending requests fail fast instead of waiting 5 s. At
+    // most one queued command runs per pump.
+    if (haveSample) {
+        ProcessPendingAssets(r);
+    } else {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        CancelPendingAssetsLocked(r);
+    }
+    ProcessPendingCommands(r);
+    if (haveSample) {
+        const std::vector<std::string>& log = snapshot.combatLog;
+        if (r.haveCombatLog) {
+            bool hurt = false;
+            for (const std::string& line : log) {
+                bool seen = false;
+                for (const std::string& previous : r.lastCombatLog) {
+                    if (previous == line) {
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen && LooksLikeDamage(line))
+                    hurt = true;
+            }
+            if (hurt)
+                platform::companion_pad::EmitPulse(200, 0, 20);
+        }
+        r.lastCombatLog = log;
+        r.haveCombatLog = true;
+    } else {
+        r.lastCombatLog.clear();
+        r.haveCombatLog = false;
     }
     const auto now = std::chrono::steady_clock::now();
     {

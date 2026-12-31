@@ -214,8 +214,10 @@ bool RenderCellArgb(const std::string& name, int frameIndex, Image* out)
     return true;
 }
 
-bool DecodeBamImage(const platform::companion::AssetRequest& request, Image* out)
+bool DecodeBamImage(const platform::companion::AssetRequest& request, Image* out, bool* hdUsed)
 {
+    if (hdUsed)
+        *hdUsed = false;
     Image base;
     if (!RenderCellArgb(request.name, request.frame, &base))
         return false;
@@ -230,6 +232,8 @@ bool DecodeBamImage(const platform::companion::AssetRequest& request, Image* out
                 out->width = base.width * platform::ui_pack::kScale;
                 out->height = base.height * platform::ui_pack::kScale;
                 out->argb.assign(picture->pixels.begin(), picture->pixels.end());
+                if (hdUsed)
+                    *hdUsed = true;
                 return true;
             }
         }
@@ -249,8 +253,10 @@ struct MosaicImage {
     int scale = 1;
 };
 
-bool DecodeMosaicImage(const std::string& name, MosaicImage* out)
+bool DecodeMosaicImage(const std::string& name, MosaicImage* out, bool* hdUsed)
 {
+    if (hdUsed)
+        *hdUsed = false;
     if (!g_pChitin)
         return false;
     CVidMosaic mosaic;
@@ -365,6 +371,8 @@ bool DecodeMosaicImage(const std::string& name, MosaicImage* out)
         out->image = std::move(base);
         out->scale = 1;
     }
+    if (hdUsed)
+        *hdUsed = hd;
     return true;
 }
 
@@ -372,8 +380,10 @@ bool DecodeMosaicImage(const std::string& name, MosaicImage* out)
 // Portraits (BMP)
 // ---------------------------------------------------------------------------
 
-bool DecodePortraitImage(const std::string& name, Image* out)
+bool DecodePortraitImage(const std::string& name, Image* out, bool* hdUsed)
 {
+    if (hdUsed)
+        *hdUsed = false;
     std::vector<std::string> candidates;
     const bool hasSuffix = name.size() >= 2 && name[name.size() - 2] == '_'
         && (name.back() == 'L' || name.back() == 'S');
@@ -403,6 +413,8 @@ bool DecodePortraitImage(const std::string& name, Image* out)
             out->argb.resize(xrgb.size());
             for (size_t i = 0; i < xrgb.size(); ++i)
                 out->argb[i] = 0xFF000000u | (xrgb[i] & 0xFFFFFFu);
+            if (hdUsed)
+                *hdUsed = true;
             return true;
         }
     }
@@ -527,7 +539,7 @@ const MosaicImage* GetMapBase(const std::string& mapName)
     }
     MapBaseEntry entry;
     entry.name = mapName;
-    if (!DecodeMosaicImage(mapName, &entry.mosaic))
+    if (!DecodeMosaicImage(mapName, &entry.mosaic, nullptr))
         return nullptr;
     if (g_mapBases.size() >= 2)
         g_mapBases.erase(g_mapBases.begin());
@@ -552,6 +564,12 @@ struct MapCacheKey {
 MapCacheKey g_mapResultKey;
 bool g_mapResultValid = false;
 std::vector<unsigned char> g_mapResultPng;
+// The fog-of-war black mask cached by (mapName, area, explored hash): the
+// full baseW x baseH mask loop runs only when the explored hash changes
+// without a cached match.
+MapCacheKey g_mapBlackKey;
+bool g_mapBlackValid = false;
+std::vector<unsigned char> g_mapBlack;
 
 uint64_t ExploredHash(const CVisibilityMap& visibility)
 {
@@ -601,48 +619,59 @@ bool DecodeMapPng(const std::string& mapName, CGameArea* area, std::vector<unsig
         return false;
 
     MapCacheKey key = probe;
-    std::vector<unsigned char> black(static_cast<size_t>(baseW) * static_cast<size_t>(baseH), 1);
     {
         CSingleLock mapLock(&visibility.m_critSect, TRUE);
         // Re-hash under the same lock that snapshots the mask, so the cached
-        // PNG always matches the explored bits it was built from.
+        // PNG and black mask always match the explored bits they were built
+        // from.
         key.explored = ExploredHash(visibility);
-        for (int y = 0; y < baseH; ++y) {
-            for (int x = 0; x < baseW; ++x) {
-                const int tileX = x / 4;
-                const int tileY = y / 4;
-                if (tileX >= visibility.m_nWidth || tileY >= visibility.m_nHeight)
-                    continue; // outside the explored map: black
-                const LONG tile = static_cast<LONG>(tileY) * visibility.m_nWidth + tileX;
-                int code = visibility.GetSubTileCode(tile) & 0xF;
-                if (code == 15 && visibility.IsTileExplored(tile))
-                    code = 0;
-                const int row = y % 4;
-                const int col = x % 4;
-                bool isBlack = false;
-                switch (code) {
-                case 7:
-                    isBlack = col <= row;
-                    break;
-                case 11:
-                    isBlack = row + col < 4;
-                    break;
-                case 13:
-                    isBlack = col >= row;
-                    break;
-                case 14:
-                    isBlack = row + col > 3;
-                    break;
-                case 15:
-                    isBlack = true;
-                    break;
-                default:
-                    break;
+        MapCacheKey blackKey = key;
+        if (g_mapBlackValid && g_mapBlackKey == blackKey
+            && g_mapBlack.size() == static_cast<size_t>(baseW) * static_cast<size_t>(baseH)) {
+            // Cache hit: reuse the black mask for this explored hash.
+        } else {
+            std::vector<unsigned char> black(static_cast<size_t>(baseW) * static_cast<size_t>(baseH), 1);
+            for (int y = 0; y < baseH; ++y) {
+                for (int x = 0; x < baseW; ++x) {
+                    const int tileX = x / 4;
+                    const int tileY = y / 4;
+                    if (tileX >= visibility.m_nWidth || tileY >= visibility.m_nHeight)
+                        continue; // outside the explored map: black
+                    const LONG tile = static_cast<LONG>(tileY) * visibility.m_nWidth + tileX;
+                    int code = visibility.GetSubTileCode(tile) & 0xF;
+                    if (code == 15 && visibility.IsTileExplored(tile))
+                        code = 0;
+                    const int row = y % 4;
+                    const int col = x % 4;
+                    bool isBlack = false;
+                    switch (code) {
+                    case 7:
+                        isBlack = col <= row;
+                        break;
+                    case 11:
+                        isBlack = row + col < 4;
+                        break;
+                    case 13:
+                        isBlack = col >= row;
+                        break;
+                    case 14:
+                        isBlack = row + col > 3;
+                        break;
+                    case 15:
+                        isBlack = true;
+                        break;
+                    default:
+                        break;
+                    }
+                    black[static_cast<size_t>(y) * static_cast<size_t>(baseW) + static_cast<size_t>(x)] = isBlack ? 1 : 0;
                 }
-                black[static_cast<size_t>(y) * static_cast<size_t>(baseW) + static_cast<size_t>(x)] = isBlack ? 1 : 0;
             }
+            g_mapBlackKey = blackKey;
+            g_mapBlack = std::move(black);
+            g_mapBlackValid = true;
         }
     }
+    const std::vector<unsigned char>& black = g_mapBlack;
 
     Image image = base->image;
     const int scale = base->scale > 0 ? base->scale : 1;
@@ -680,7 +709,7 @@ bool DecodeMapRequest(std::vector<unsigned char>* png)
     if (!game || game->m_visibleArea >= CINFGAME_MAX_AREAS)
         return false;
     CGameArea* area = game->m_gameAreas[game->m_visibleArea];
-    if (!area)
+    if (!area || !area->m_bAreaLoaded)
         return false;
 
     CResRef mapRef = area->m_pResWED ? area->m_pResWED->GetResRef() : area->m_resRef;
@@ -693,8 +722,10 @@ bool DecodeMapRequest(std::vector<unsigned char>* png)
     return DecodeMapPng(mapName, area, png);
 }
 
-bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector<unsigned char>* png)
+bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector<unsigned char>* png, bool* hdUsed)
 {
+    if (hdUsed)
+        *hdUsed = false;
     if (!png)
         return false;
     if (request.type == "map")
@@ -702,8 +733,11 @@ bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector
     Image image;
     if (request.type == "mos") {
         MosaicImage mosaic;
-        if (!DecodeMosaicImage(request.name, &mosaic))
+        bool mosaicHd = false;
+        if (!DecodeMosaicImage(request.name, &mosaic, &mosaicHd))
             return false;
+        if (hdUsed)
+            *hdUsed = mosaicHd;
         image = mosaic.image;
         if (request.hasCrop) {
             Image cropped;
@@ -714,10 +748,10 @@ bool DecodeRequest(const platform::companion::AssetRequest& request, std::vector
         }
         ApplyMask(&image, request.mask);
     } else if (request.type == "bmp") {
-        if (!DecodePortraitImage(request.name, &image))
+        if (!DecodePortraitImage(request.name, &image, hdUsed))
             return false;
     } else {
-        if (!DecodeBamImage(request, &image))
+        if (!DecodeBamImage(request, &image, hdUsed))
             return false;
     }
     return EncodeImage(image, png);

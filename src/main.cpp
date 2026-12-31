@@ -257,8 +257,15 @@ int iwd2r_main(int argc, char** argv)
         companionPadPort = platform::companion_pad::kDefaultPort;
     }
     if (companion && companionPad) {
-        platform::companion_pad::SetPort(companionPadPort);
-        platform::companion_pad::SetEnabled(true);
+        if (!controller) {
+            // P1-10: the UDP pad is polled from gamepad::Pump, which returns
+            // early with Controller=off; gating the socket here and saying
+            // so keeps the phone from sitting in HANDSHAKING silently.
+            std::cerr << "iwd2r: Companion Pad=on requires Controller=on; the UDP pad is disabled (set Controller=on to use the handheld pad)" << std::endl;
+        } else {
+            platform::companion_pad::SetPort(companionPadPort);
+            platform::companion_pad::SetEnabled(true);
+        }
     }
 
     // Program Options/HD Pack=<folder>: the pack's movies, chapter screens,

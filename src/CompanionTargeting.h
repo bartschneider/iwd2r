@@ -71,6 +71,11 @@ int CancelFromCommand(const platform::companion::Command& command, std::string* 
 // engine's screen state.
 void ResetForTest();
 
+// Tests only: sets an armed record through the same lock the engine-side
+// arm/cancel path uses, so a concurrent Read stress test does not need the
+// game data. Fills member, name, icon and targetType.
+void SetArmedForTest(const platform::companion::Targeting& targeting);
+
 // Called once per companion Pump: clears the record in replay, and otherwise
 // observes the engine (cast, cancel, screen change, caster death).
 void Tick(bool replay);

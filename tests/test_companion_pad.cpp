@@ -35,6 +35,7 @@ struct PadGuard {
     bool gamepadBefore = platform::gamepad::Enabled();
     ~PadGuard()
     {
+        platform::companion_pad::SetHapticObserverForTest(nullptr);
         platform::companion_pad::SetEnabled(false);
         platform::companion_pad::ResetForTest();
         platform::companion_pad::SetPort(kDefaultPort);
@@ -43,6 +44,13 @@ struct PadGuard {
         platform::companion::SetEnabled(false);
     }
 };
+
+std::vector<Haptic> g_observedHaptics;
+
+void ObserveHaptic(const Haptic& haptic)
+{
+    g_observedHaptics.push_back(haptic);
+}
 
 struct Client {
     net::UdpSocket socket;
@@ -594,6 +602,17 @@ TEST_CASE("companion pad: UDP loopback pairs and applies the session, seq and ti
         REQUIRE(SendState(client, port, burst));
     }
     REQUIRE(WaitForPad(newest));
+    // The 8th accepted STATE of this session (seq 5 in the burst) emitted a
+    // zero-motor heartbeat; drain it before the next HELLO_ACK exchange.
+    std::vector<uint8_t> heartbeat;
+    REQUIRE(client.Recv(&heartbeat, 1000));
+    Packet heartbeatPacket;
+    REQUIRE(DecodePacket(heartbeat.data(), heartbeat.size(), &heartbeatPacket));
+    CHECK(heartbeatPacket.type == PacketType::Haptic);
+    CHECK(heartbeatPacket.haptic.ackSeq == 5);
+    CHECK(heartbeatPacket.haptic.motorLeft == 0);
+    CHECK(heartbeatPacket.haptic.motorRight == 0);
+    CHECK(heartbeatPacket.haptic.durationMs == 0);
 
     // 250 ms without STATE disconnects; a newer STATE resumes it.
     std::this_thread::sleep_for(std::chrono::milliseconds(280));
@@ -636,6 +655,86 @@ TEST_CASE("companion pad: UDP loopback pairs and applies the session, seq and ti
     CHECK_FALSE(Listening());
     CHECK_FALSE(PollUdpPad(&pad, &connected));
     CHECK_FALSE(connected);
+}
+
+TEST_CASE("companion pad: every 8th accepted STATE sends a heartbeat and pins the peer", "[companion][pad]")
+{
+    PadGuard guard;
+    g_observedHaptics.clear();
+    SetHapticObserverForTest(&ObserveHaptic);
+    std::string token;
+    int port = 0;
+    REQUIRE(StartPad(&token, &port));
+    Client client;
+    uint64_t session = 0;
+    REQUIRE(Pair(client, port, token, &session));
+
+    // No pulse before a STATE has been accepted.
+    CHECK_FALSE(EmitPulse(120, 120, 25));
+
+    State state;
+    state.session = session;
+    for (uint16_t seq = 1; seq <= 7; ++seq) {
+        state.seq = seq;
+        state.lx = (seq & 1) ? 32767 : -32768;
+        REQUIRE(SendState(client, port, state));
+        REQUIRE(WaitForPad(state));
+        std::vector<uint8_t> extra;
+        CHECK_FALSE(client.Recv(&extra, 25));
+    }
+    CHECK(g_observedHaptics.empty());
+
+    // The 8th accepted STATE gets a 16-byte zero-motor HAPTIC heartbeat whose
+    // ack_seq is the newest accepted STATE seq.
+    state.seq = 8;
+    state.lx = -30000;
+    REQUIRE(SendState(client, port, state));
+    REQUIRE(WaitForPad(state));
+    std::vector<uint8_t> reply;
+    REQUIRE(client.Recv(&reply, 1000));
+    Packet decoded;
+    REQUIRE(DecodePacket(reply.data(), reply.size(), &decoded));
+    CHECK(decoded.type == PacketType::Haptic);
+    CHECK(decoded.haptic.ackSeq == 8);
+    CHECK(decoded.haptic.motorLeft == 0);
+    CHECK(decoded.haptic.motorRight == 0);
+    CHECK(decoded.haptic.durationMs == 0);
+    REQUIRE(g_observedHaptics.size() == 1);
+    CHECK(g_observedHaptics.back().ackSeq == 8);
+    CHECK(g_observedHaptics.back().motorLeft == 0);
+    CHECK(g_observedHaptics.back().motorRight == 0);
+    CHECK(g_observedHaptics.back().durationMs == 0);
+
+    // Haptic emit seam: EmitPulse sends ack_seq = last accepted seq while a
+    // paired pad is connected, and the observer sees it.
+    REQUIRE(EmitPulse(200, 100, 30));
+    REQUIRE(client.Recv(&reply, 1000));
+    REQUIRE(DecodePacket(reply.data(), reply.size(), &decoded));
+    CHECK(decoded.type == PacketType::Haptic);
+    CHECK(decoded.haptic.ackSeq == 8);
+    CHECK(decoded.haptic.motorLeft == 200);
+    CHECK(decoded.haptic.motorRight == 100);
+    CHECK(decoded.haptic.durationMs == 30);
+    REQUIRE(g_observedHaptics.size() == 2);
+
+    // Peer pinning (P2-4): a STATE from a different source address with the
+    // same session and a newer seq is ignored while the pinned peer is fresh.
+    Client spoof;
+    State forged = state;
+    forged.seq = 50;
+    forged.lx = 20000;
+    REQUIRE(SendState(spoof, port, forged));
+    LetDatagramLand();
+    PadState pad;
+    bool connected = false;
+    REQUIRE(PollUdpPad(&pad, &connected));
+    CHECK(connected);
+    CHECK(pad.lx == StateToPad(state).lx);
+    // The pinned peer keeps working.
+    state.seq = 9;
+    state.lx = 20000;
+    REQUIRE(SendState(client, port, state));
+    REQUIRE(WaitForPad(state));
 }
 
 TEST_CASE("companion pad: PollUdpPad and StepTest match the local SDL pad for the same raw values", "[companion][pad]")

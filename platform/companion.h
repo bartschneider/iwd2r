@@ -26,6 +26,8 @@
 // X-Companion-Token header. A missing or wrong token gets 401.
 #pragma once
 
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -304,6 +306,10 @@ std::string HandleHttpRequest(const HttpRequest& request, const std::string& exp
 struct Command {
     int64_t seq = 0;
     bool hasSeq = false;
+    // Optional per-page boot id (POST body "boot", default "" for old
+    // clients): part of the sequence cache key, so a reloaded Web App's
+    // seq=1 never gets a previous page session's cached reply.
+    std::string boot;
     std::string cmd;
     // target_arm args.
     int member = 0;
@@ -339,21 +345,45 @@ using CommandSubmit = std::function<CommandReply(const HttpRequest& request, con
 std::string HandleCommandHttpRequest(const HttpRequest& request, const std::string& expectedToken,
     bool replayActive, const CommandSubmit& submit);
 
-// Caches the reply of the last command seq, so a retry after a dropped
-// reply does not run the command twice. Pure.
+// The canonical argument fingerprint of a command (FNV-1a of kind, resref,
+// member, list, level, slot), part of the sequence cache key. Pure.
+std::string CommandArgsHash(const Command& command);
+
+// The sequence cache key: boot id + seq + cmd + args fingerprint. Pure.
+struct SequenceKey {
+    std::string boot;
+    int64_t seq = 0;
+    std::string cmd;
+    std::string argsHash;
+    bool operator==(const SequenceKey& other) const;
+    bool operator!=(const SequenceKey& other) const { return !(*this == other); }
+};
+
+// Caches the reply of the last command key, so a retry after a dropped reply
+// does not run the command twice while a different boot, seq, cmd or args
+// always runs. Entries expire after 60 s. Pure.
 struct SequenceCache {
+    static constexpr int kExpireMs = 60000;
     bool have = false;
-    int64_t lastSeq = 0;
+    SequenceKey key;
     int status = 200;
     std::string reply;
-    bool Lookup(int64_t seq, int* statusOut, std::string* replyOut) const;
-    void Record(int64_t seq, int statusCode, const std::string& replyBody);
+    std::chrono::steady_clock::time_point recordedAt {};
+    bool Lookup(const SequenceKey& key, int* statusOut, std::string* replyOut,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const;
+    void Record(const SequenceKey& key, int statusCode, const std::string& replyBody,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     void Clear();
 };
 
 // The engine's command handler (src/CompanionTargeting.cpp).
 using CommandHandler = CommandReply (*)(const Command& command);
-void SetCommandHandler(CommandHandler handler);
+// Returns the handler set before.
+CommandHandler SetCommandHandler(CommandHandler handler);
+
+// Tests only: overrides the 5 s command reply timeout (1..60000 ms; any
+// other value restores the default 5000 ms).
+void SetCommandTimeoutMsForTest(int timeoutMs);
 
 // Called on the main thread once per Pump with whether the replay mode is
 // active: observes the engine's targeting state (clears the armed record on
@@ -373,10 +403,13 @@ SnapshotReader SetSnapshotReader(SnapshotReader reader);
 
 // The engine's asset renderer (src/CompanionAssets.cpp): decodes one asset
 // request (BAM frame, MOS crop, BMP portrait or the area map with fog of war)
-// from the player's own data and returns PNG bytes. Called on the main thread
-// by Pump, never on the server thread.
-using AssetDecoder = bool (*)(const AssetRequest& request, std::vector<unsigned char>* png);
-void SetAssetDecoder(AssetDecoder decoder);
+// from the player's own data and returns PNG bytes. *hdUsed reports whether
+// the decoded picture actually came from the HD pack (BAM/MOS CRC match,
+// HD portrait), so the cache key reflects the outcome rather than a guess.
+// Called on the main thread by Pump, never on the server thread.
+using AssetDecoder = bool (*)(const AssetRequest& request, std::vector<unsigned char>* png, bool* hdUsed);
+// Returns the decoder set before.
+AssetDecoder SetAssetDecoder(AssetDecoder decoder);
 
 // Tests only: fills snapshot from the engine's reader (when registered).
 // False when no reader is registered.
@@ -395,6 +428,15 @@ bool DecodeAssetRequestTest(const AssetRequest& request, std::vector<unsigned ch
 // overrides it (tests use a temporary folder).
 void SetCacheDir(const std::string& dir);
 std::string CacheDir();
+
+// The cache cap (P2-8): after each new cache file is written, least-recently
+// used *.png files (oldest mtime first) are evicted until the directory holds
+// at most maxFiles files and maxBytes bytes. Returns the number removed. Pure
+// filesystem helper.
+constexpr size_t kAssetCacheMaxBytes = 64u * 1024u * 1024u;
+constexpr size_t kAssetCacheMaxFiles = 2000;
+int EvictAssetCache(const std::string& dir, size_t maxBytes = kAssetCacheMaxBytes,
+    size_t maxFiles = kAssetCacheMaxFiles);
 
 // The server. SetPort, SetBind and SetEnabled are called once from
 // src/main.cpp before the engine starts; tests may flip them between cases.

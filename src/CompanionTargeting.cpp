@@ -24,8 +24,10 @@
 #include "CItem.h"
 #include "CScreenWorld.h"
 #include "CSpell.h"
+#include "platform/companion_pad.h"
 #include "platform/replay.h"
 
+#include <mutex>
 #include <string>
 
 namespace companion_targeting {
@@ -151,6 +153,11 @@ namespace {
         std::string icon;
     };
 
+    // Read() runs on the AI thread (CompanionSources.cpp -> SampleWorld)
+    // while the main thread mutates the record and machine in ArmFromCommand,
+    // CancelFromCommand, ClearRecord and Tick. The mutex guards both; it is
+    // never held while calling engine methods or sending haptics.
+    std::mutex g_mutex;
     Machine g_machine;
     ArmedRecord g_record;
 
@@ -262,8 +269,15 @@ namespace {
 
     void ClearRecord()
     {
+        std::lock_guard<std::mutex> lock(g_mutex);
         g_machine.Reset();
         g_record = ArmedRecord();
+    }
+
+    bool MachineArmed()
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_machine.armed();
     }
 
 } // namespace
@@ -356,7 +370,7 @@ int ArmFromCommand(const Command& command, std::string* code, std::string* messa
     }
     // A new target_arm replaces an armed request (design 5.2: exit on a new
     // target_arm). Otherwise an engine aiming state we did not arm is busy.
-    if (g_machine.armed()) {
+    if (MachineArmed()) {
         ClearEngineAim(game);
         ClearRecord();
     }
@@ -492,6 +506,7 @@ int ArmFromCommand(const Command& command, std::string* code, std::string* messa
         }
         const std::string itemName = FetchText(item->GetGenericName());
         const std::string itemIcon = ResRefString(item->GetItemIcon());
+        const std::string itemResRef = ResRefString(item->GetResRef());
         const INT abilityCount = item->GetAbilityCount();
         SHORT chosen = -1;
         for (INT i = 0; i < abilityCount; ++i) {
@@ -516,7 +531,7 @@ int ArmFromCommand(const Command& command, std::string* code, std::string* messa
             Refuse(code, message, "not_targeted", (itemName.empty() ? command.resref : itemName) + " has no targeted ability");
             return 200;
         }
-        record.name = itemName.empty() ? ResRefString(item->GetResRef()) : itemName;
+        record.name = itemName.empty() ? itemResRef : itemName;
         record.icon = itemIcon;
         // The item equivalent: a quick item pointing at this slot and
         // ability arms through ReadyItem(SHORT, BOOLEAN), else the built
@@ -548,10 +563,15 @@ int ArmFromCommand(const Command& command, std::string* code, std::string* messa
     }
     record.valid = true;
     record.targetType = targetType;
-    g_record = record;
-    g_machine.Reset();
-    g_machine.Apply(Event::Arm);
-    g_machine.Apply(Event::Aim);
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_record = record;
+        g_machine.Reset();
+        g_machine.Apply(Event::Arm);
+        g_machine.Apply(Event::Aim);
+    }
+    // Confirm pulse: light, 25 ms, only when a UDP pad is connected.
+    platform::companion_pad::EmitPulse(160, 160, 25);
     return 200;
 }
 
@@ -564,10 +584,11 @@ int CancelFromCommand(const Command&, std::string* code, std::string* message)
     CBaldurChitin* chitin = g_pBaldurChitin;
     if (chitin && chitin->m_pObjectGame && !platform::replay::Active()) {
         EnginePause pause(chitin);
-        if (g_machine.armed())
+        if (MachineArmed())
             ClearEngineAim(chitin->m_pObjectGame);
     }
     ClearRecord();
+    platform::companion_pad::EmitPulse(120, 120, 15);
     return 200;
 }
 
@@ -576,14 +597,40 @@ void ResetForTest()
     ClearRecord();
 }
 
+void SetArmedForTest(const Targeting& targeting)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!targeting.armed) {
+        g_machine.Reset();
+        g_record = ArmedRecord();
+        return;
+    }
+    g_record = ArmedRecord();
+    g_record.valid = true;
+    g_record.member = targeting.member;
+    g_record.name = targeting.name;
+    g_record.icon = targeting.icon;
+    g_record.targetType = targeting.targetType;
+    g_machine.Reset();
+    g_machine.Apply(Event::Arm);
+    g_machine.Apply(Event::Aim);
+}
+
 void Tick(bool replay)
 {
     if (replay) {
         ClearRecord();
         return;
     }
-    if (!g_machine.armed())
-        return;
+    int member = 0;
+    LONG casterId = CGameObjectArray::INVALID_INDEX;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_machine.armed())
+            return;
+        member = g_record.member;
+        casterId = g_record.casterId;
+    }
     CBaldurChitin* chitin = g_pBaldurChitin;
     CInfGame* game = chitin ? chitin->m_pObjectGame : nullptr;
     if (!game) {
@@ -595,14 +642,17 @@ void Tick(bool replay)
             EnginePause pause(chitin);
             ClearEngineAim(game);
         }
-        g_machine.Apply(Event::ScreenChanged);
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_machine.Apply(Event::ScreenChanged);
+        }
         ClearRecord();
         return;
     }
     bool alive = false;
-    if (g_record.member >= 0 && g_record.member < 6 && g_record.member < game->m_nCharacters
-        && game->m_characterPortraits[g_record.member] == g_record.casterId) {
-        SharedObject shared(&game->m_cObjectArray, g_record.casterId);
+    if (member >= 0 && member < 6 && member < game->m_nCharacters
+        && game->m_characterPortraits[member] == casterId) {
+        SharedObject shared(&game->m_cObjectArray, casterId);
         CGameObject* object = shared.get();
         if (object && object->m_objectType == CGameObject::TYPE_SPRITE) {
             const CGameSprite* sprite = static_cast<const CGameSprite*>(object);
@@ -614,7 +664,10 @@ void Tick(bool replay)
             EnginePause pause(chitin);
             ClearEngineAim(game);
         }
-        g_machine.Apply(Event::CasterDied);
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_machine.Apply(Event::CasterDied);
+        }
         ClearRecord();
         return;
     }
@@ -622,8 +675,12 @@ void Tick(bool replay)
     if (state == 0) {
         // A left click consumed the ability (cast) or B/Escape cancelled it:
         // either way the engine is back to normal and the record is done.
-        g_machine.Apply(Event::Cast);
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_machine.Apply(Event::Cast);
+        }
         ClearRecord();
+        platform::companion_pad::EmitPulse(255, 255, 45);
         return;
     }
     if (state != 1 && state != 2) {
@@ -631,10 +688,15 @@ void Tick(bool replay)
             EnginePause pause(chitin);
             ClearEngineAim(game);
         }
-        g_machine.Apply(Event::Cancel);
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            g_machine.Apply(Event::Cancel);
+        }
         ClearRecord();
+        platform::companion_pad::EmitPulse(120, 120, 15);
         return;
     }
+    std::lock_guard<std::mutex> lock(g_mutex);
     g_machine.Apply(Event::Aim);
 }
 
@@ -643,13 +705,22 @@ void Read(Targeting* out)
     if (!out)
         return;
     *out = Targeting();
-    if (!g_machine.armed() || !g_record.valid)
+    bool armed = false;
+    ArmedRecord snapshot;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_machine.armed() && g_record.valid) {
+            armed = true;
+            snapshot = g_record;
+        }
+    }
+    if (!armed)
         return;
     out->armed = true;
-    out->member = g_record.member;
-    out->name = g_record.name;
-    out->icon = g_record.icon;
-    out->targetType = g_record.targetType;
+    out->member = snapshot.member;
+    out->name = snapshot.name;
+    out->icon = snapshot.icon;
+    out->targetType = snapshot.targetType;
     out->state = 0;
     if (g_pBaldurChitin && g_pBaldurChitin->m_pObjectGame)
         out->state = g_pBaldurChitin->m_pObjectGame->m_nState;

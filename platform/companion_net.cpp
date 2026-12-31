@@ -1,5 +1,6 @@
 #include "platform/companion_net.h"
 
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 
@@ -12,6 +13,7 @@
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -58,8 +60,10 @@ namespace {
     bool EnsureWinsock() { return true; }
 #endif
 
-    bool WaitReadable(Native s, int timeoutMs)
+    bool WaitReady(Native s, bool write, int timeoutMs)
     {
+        if (timeoutMs < 0)
+            timeoutMs = 0;
         fd_set set;
         FD_ZERO(&set);
         FD_SET(s, &set);
@@ -67,9 +71,45 @@ namespace {
         tv.tv_sec = timeoutMs / 1000;
         tv.tv_usec = (timeoutMs % 1000) * 1000;
 #ifdef _WIN32
-        return select(0, &set, nullptr, nullptr, &tv) > 0;
+        (void)write;
+        return select(0, write ? nullptr : &set, write ? &set : nullptr, nullptr, &tv) > 0;
 #else
-        return select(s + 1, &set, nullptr, nullptr, &tv) > 0;
+        return select(s + 1, write ? nullptr : &set, write ? &set : nullptr, nullptr, &tv) > 0;
+#endif
+    }
+
+    bool WaitReadable(Native s, int timeoutMs)
+    {
+        return WaitReady(s, false, timeoutMs);
+    }
+
+    bool WaitWritable(Native s, int timeoutMs)
+    {
+        return WaitReady(s, true, timeoutMs);
+    }
+
+    int RemainingMs(std::chrono::steady_clock::time_point deadline)
+    {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+        return left <= 0 ? -1 : static_cast<int>(left);
+    }
+
+    void SetClientTimeouts(Native client)
+    {
+#ifdef _WIN32
+        DWORD readTimeout = kReadTimeoutMs;
+        DWORD writeTimeout = kWriteTimeoutMs;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&readTimeout), sizeof(readTimeout));
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&writeTimeout), sizeof(writeTimeout));
+#else
+        timeval readTimeout;
+        readTimeout.tv_sec = kReadTimeoutMs / 1000;
+        readTimeout.tv_usec = (kReadTimeoutMs % 1000) * 1000;
+        timeval writeTimeout;
+        writeTimeout.tv_sec = kWriteTimeoutMs / 1000;
+        writeTimeout.tv_usec = (kWriteTimeoutMs % 1000) * 1000;
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &readTimeout, sizeof(readTimeout));
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &writeTimeout, sizeof(writeTimeout));
 #endif
     }
 
@@ -86,6 +126,7 @@ Handle Listener::accept(int timeoutMs)
     if (client == kNone)
         return kInvalid;
     IgnoreSigPipe(client);
+    SetClientTimeouts(client);
     return HandleOf(client);
 }
 
@@ -192,12 +233,21 @@ bool ReadMore(Handle client, size_t count, std::string* out)
     const Native s = NativeOf(client);
     char buffer[4096];
     size_t got = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kReadTimeoutMs);
     while (got < count) {
-        if (!WaitReadable(s, 2000))
+        const int wait = RemainingMs(deadline);
+        if (wait < 0 || !WaitReadable(s, wait))
             return false;
         const size_t want = count - got < sizeof(buffer) ? count - got : sizeof(buffer);
         const int n = static_cast<int>(recv(s, buffer, static_cast<int>(want), 0));
-        if (n <= 0)
+        if (n < 0) {
+#ifndef _WIN32
+            if (errno == EINTR)
+                continue;
+#endif
+            return false;
+        }
+        if (n == 0)
             return false;
         out->append(buffer, static_cast<size_t>(n));
         got += static_cast<size_t>(n);
@@ -212,11 +262,20 @@ bool ReadRequestHead(Handle client, std::string* head)
     head->clear();
     const Native s = NativeOf(client);
     char buffer[4096];
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kReadTimeoutMs);
     while (head->size() < 16384) {
-        if (!WaitReadable(s, 2000))
+        const int wait = RemainingMs(deadline);
+        if (wait < 0 || !WaitReadable(s, wait))
             return false;
         const int n = static_cast<int>(recv(s, buffer, sizeof(buffer), 0));
-        if (n <= 0)
+        if (n < 0) {
+#ifndef _WIN32
+            if (errno == EINTR)
+                continue;
+#endif
+            return false;
+        }
+        if (n == 0)
             return false;
         head->append(buffer, static_cast<size_t>(n));
         if (head->find("\r\n\r\n") != std::string::npos)
@@ -231,13 +290,24 @@ bool SendAll(Handle client, const std::string& data)
         return false;
     const Native s = NativeOf(client);
     size_t sent = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kWriteTimeoutMs);
     while (sent < data.size()) {
+        const int wait = RemainingMs(deadline);
+        if (wait < 0 || !WaitWritable(s, wait))
+            return false;
 #ifdef _WIN32
         const int n = send(s, data.data() + sent, static_cast<int>(data.size() - sent), kSendFlags);
 #else
         const int n = static_cast<int>(send(s, data.data() + sent, data.size() - sent, kSendFlags));
 #endif
-        if (n <= 0)
+        if (n < 0) {
+#ifndef _WIN32
+            if (errno == EINTR)
+                continue;
+#endif
+            return false;
+        }
+        if (n == 0)
             return false;
         sent += static_cast<size_t>(n);
     }
@@ -296,6 +366,30 @@ bool LoopbackExchange(int port, const std::string& request, std::string* respons
         response->append(buffer, static_cast<size_t>(n));
     }
     CloseNative(s);
+    return true;
+}
+
+bool LoopbackOpen(int port, Handle* client)
+{
+    if (!client || port < 1 || port > 65535)
+        return false;
+    *client = kInvalid;
+    if (!EnsureWinsock())
+        return false;
+    const Native s = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (s == kNone)
+        return false;
+    sockaddr_in address;
+    std::memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<unsigned short>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(s, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
+        CloseNative(s);
+        return false;
+    }
+    IgnoreSigPipe(s);
+    *client = HandleOf(s);
     return true;
 }
 
