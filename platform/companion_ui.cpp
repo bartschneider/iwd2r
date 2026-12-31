@@ -712,7 +712,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#050505;overflow:
 .conn-err{position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:90;padding:6px 16px;border-radius:3px;border:1px solid #e0654d;background:rgba(30,12,9,.94);color:#ffd0c2;font-size:16px;letter-spacing:.04em;box-shadow:0 4px 14px rgba(0,0,0,.8)}
 
 )HTML" + R"HTML(/* ---------- responsive narrow / portrait second-monitor layout ---------- */
-@media (max-aspect-ratio: 11/10), (max-width: 900px){
+@media (max-aspect-ratio: 11/10), (max-width: 900px) and (orientation: portrait){
 html,body{height:100%;overflow:hidden}
 #appWrap{background:#070707}
 #liveHost{width:100%!important;height:100%!important;transform:none!important}
@@ -1102,7 +1102,7 @@ html,body{height:100%;overflow:hidden}
 .m-frame{width:42px}
 .m-hpbar2{height:5px;min-height:5px}
 }
-@media (hover:none) and (max-aspect-ratio: 11/10), (hover:none) and (max-width: 900px){
+@media (hover:none) and (max-aspect-ratio: 11/10), (hover:none) and (max-width: 900px) and (orientation: portrait){
 .screen button:hover,.screen .btn:hover{filter:none;transform:none}
 .member:hover{transform:none;border-color:rgba(124,105,70,.5)}
 .member.active:hover{border-color:#e2b65c}
@@ -2820,7 +2820,7 @@ function render() {
   updateToast();
   fit();
 }
-var NARROW_MQ = window.matchMedia("(max-aspect-ratio: 11/10), (max-width: 900px)");
+var NARROW_MQ = window.matchMedia("(max-aspect-ratio: 11/10), (max-width: 900px) and (orientation: portrait)");
 var lastNarrow = null;
 function narrowLayout() { return !!(NARROW_MQ && NARROW_MQ.matches); }
 function fit() {
