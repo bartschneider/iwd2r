@@ -1198,6 +1198,36 @@ TEST_CASE("companion: the Web App is the live seven-view real-asset app", "[comp
     CHECK(html.find("function viewFingerprint") != std::string::npos);
     CHECK(html.find("data-f=\"hpfill\"") != std::string::npos);
     CHECK(html.find("map-token") != std::string::npos);
+    // Responsive tall/narrow second-monitor layout stays layered over the
+    // landscape handheld layout and switches at narrow aspect or <= 900px.
+    CHECK(html.find("max-aspect-ratio: 11/10") != std::string::npos);
+    CHECK(html.find("max-width: 900px") != std::string::npos);
+    CHECK(html.find("max-width:499px") != std::string::npos);
+    CHECK(html.find("aspect-ratio:4/3") != std::string::npos);
+    CHECK(html.find("aspect-ratio:98/64") != std::string::npos);
+    CHECK(html.find("function narrowLayout()") != std::string::npos);
+    // MSVC C2026: every raw HTML literal chunk stays under the 16,000-byte limit.
+    {
+        std::ifstream src(std::string(IWD2R_SOURCE_DIR) + "/platform/companion_ui.cpp", std::ios::binary);
+        REQUIRE(src.good());
+        const std::string code((std::istreambuf_iterator<char>(src)), std::istreambuf_iterator<char>());
+        const std::string open = "R\"HTML(";
+        const std::string close = ")HTML\"";
+        size_t cursor = 0;
+        size_t maxLit = 0;
+        int chunks = 0;
+        while (true) {
+            const size_t a = code.find(open, cursor);
+            if (a == std::string::npos) break;
+            const size_t b = code.find(close, a + open.size());
+            REQUIRE(b != std::string::npos);
+            maxLit = std::max(maxLit, b - (a + open.size()));
+            ++chunks;
+            cursor = b + close.size();
+        }
+        CHECK(chunks >= 20);
+        CHECK(maxLit < 16000);
+    }
 }
 
 TEST_CASE("companion: the snapshot JSON carries P4a-UI world and member fields", "[companion]")
