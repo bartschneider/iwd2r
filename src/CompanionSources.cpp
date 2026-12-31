@@ -5,14 +5,18 @@
 // platform's Snapshot, the same way src/StateDumpSources.cpp reads the replay
 // dump and src/ControllerSources.cpp reads the gamepad's world.
 //
-// Called on the window's main thread from platform::companion::Pump. Every
-// object is read under a CGameObjectArray::THREAD_1 share (GetShare looping
-// while DENIED, ReleaseShare when done; the CGameArea::Render pattern), the
-// area lists under CInfGame::BeginListManipulation, and hidden things are
-// left out as the gamepad's target collection leaves them out: unfound
-// secret doors, unseen or dead sprites and anything on an unexplored tile.
-// Only while the world screen is the active engine are the area's lists and
-// the dialog read; the party itself comes from CInfGame's portrait list.
+// Called on the AI thread at the end of an update (CBaldurChitin::
+// AsynchronousUpdate, through platform::companion::SampleWorld). That thread
+// is the one that empties the party's group, deletes objects and areas,
+// takes panels down and rewrites the dialog's lines, some of it without a
+// lock, so none of it can happen during the read. Every object is read under
+// a CGameObjectArray::THREAD_ASYNCH share (the AI thread's share; GetShare
+// still loops while DENIED and ReleaseShare when done), the area lists under
+// CInfGame::BeginListManipulation, and hidden things are left out as the
+// gamepad's target collection leaves them out: unfound secret doors, unseen
+// or dead sprites and anything on an unexplored tile. Only while the world
+// screen is the active engine are the area's lists and the dialog read; the
+// party itself comes from CInfGame's portrait list.
 
 #include "mfc.h"
 
@@ -55,9 +59,9 @@ using platform::companion::Member;
 using platform::companion::Snapshot;
 using platform::companion::Spell;
 
-// A CGameObject held under a THREAD_1 share, the CGameArea::Render pattern
-// (see src/ControllerSources.cpp). The AI thread may delete objects, so a
-// bare array pointer is not safe here.
+// A CGameObject held under the AI thread's share: GetShare in a loop while it
+// says DENIED, ReleaseShare when done (src/ControllerSources.cpp's pattern).
+// THREAD_ASYNCH is the lock-free id check the AI thread owns.
 class SharedObject {
 public:
     SharedObject(CGameObjectArray* objects, LONG id)
@@ -68,7 +72,7 @@ public:
             return;
         BYTE rc;
         do {
-            rc = objects_->GetShare(id_, CGameObjectArray::THREAD_1, &object_, INFINITE);
+            rc = objects_->GetShare(id_, CGameObjectArray::THREAD_ASYNCH, &object_, INFINITE);
         } while (rc == CGameObjectArray::DENIED);
         shared_ = rc == CGameObjectArray::SUCCESS;
         if (!shared_)
@@ -78,7 +82,7 @@ public:
     ~SharedObject()
     {
         if (shared_)
-            objects_->ReleaseShare(id_, CGameObjectArray::THREAD_1, INFINITE);
+            objects_->ReleaseShare(id_, CGameObjectArray::THREAD_ASYNCH, INFINITE);
     }
 
     SharedObject(const SharedObject&) = delete;
@@ -252,8 +256,8 @@ std::string FetchText(STRREF strRef)
 
 // The personal inventory and equipment slots the sprite carries: all 51
 // non-null CItem pointers of CGameSpriteEquipment::m_items, read under the
-// same THREAD_1 share as the rest of the sprite. CItem's own accessors demand
-// and release the item resource.
+// same THREAD_ASYNCH share as the rest of the sprite. CItem's own accessors
+// demand and release the item resource.
 void ReadInventory(CGameSprite* sprite, Member* member)
 {
     for (int slot = 0; slot < CGameSpriteEquipment::NUM_SLOT; ++slot) {

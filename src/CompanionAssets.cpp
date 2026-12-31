@@ -503,6 +503,13 @@ void ApplyMask(Image* image, const std::string& mask)
 // Area map + real Fog of War
 // ---------------------------------------------------------------------------
 
+// Read-only like the rest of this file: DecodeMapRequest only reads the active
+// area's map resource refs and m_visibility, and every read of the live
+// visibility mask (m_pMap, ExploredHash, GetSubTileCode, IsTileExplored) runs
+// under CVisibilityMap::m_critSect, the same lock CVisibilityMap::GetTileCode
+// takes. Nothing here mutates engine state. It still runs on the main thread
+// from companion::Pump's asset path, never on the AI thread.
+
 // Unmasked minimap RGB, decoded once per area (two entries cover a quick
 // area hop without unbounded memory). Only the live Fog-of-War overlay is
 // recomputed on each request, never the base mosaic.

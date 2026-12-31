@@ -45,6 +45,7 @@
 #include "CUtil.h"
 #include "ScreenLayout.h"
 #include "resource.h"
+#include "platform/companion.h"
 #include "platform/fs.h"
 #include "platform/hang_watch.h"
 #include "platform/replay.h"
@@ -878,6 +879,11 @@ void CBaldurChitin::AsynchronousUpdate(UINT nTimerID, UINT uMsg, DWORD dwUser, D
 
     if (!m_bReInitializing) {
         m_cMessageHandler.PostAsynchronousUpdate();
+
+        // iwd2r: what the companion server serves (platform/companion.h).
+        if (m_bEngineActive) {
+            platform::companion::SampleWorld();
+        }
     }
 }
 
@@ -1954,6 +1960,7 @@ void CBaldurChitin::SetProgressBar(BOOLEAN bEnabled, LONG nProgressBarCaption, I
 {
     if (bEnabled == TRUE) {
         g_pChitin->cProgressBar.m_bProgressBarActivated = TRUE;
+        platform::companion::ForgetWorld(); // iwd2r
         g_pChitin->cProgressBar.m_bTravelActive = bTravel;
     }
 

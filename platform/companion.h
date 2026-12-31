@@ -7,12 +7,14 @@
 //
 // Everything is read-only: only GET (and HEAD) are served, nothing writes to
 // the game. The server runs on its own thread and only ever sees the last
-// JSON snapshot the main thread published; the engine's objects are read on
-// the main thread from platform::companion::Pump (called from
-// platform::window::PumpEvents), through src/CompanionSources.cpp, under
-// THREAD_1 shares like the gamepad's read side. /api/asset?name=<resource>
+// JSON snapshot the main thread published. The engine's objects are read on
+// the AI thread by platform::companion::SampleWorld (called from
+// CBaldurChitin::AsynchronousUpdate), through src/CompanionSources.cpp, under
+// THREAD_ASYNCH shares like the gamepad's read side; the main thread's
+// platform::companion::Pump (called from platform::window::PumpEvents) only
+// copies that sample and publishes its JSON. /api/asset?name=<resource>
 // decodes one BAM cell from the player's own data through the engine's own
-// CVidCell FX path (src/CompanionAssets.cpp), again on the main thread in
+// CVidCell FX path (src/CompanionAssets.cpp), still on the main thread in
 // Pump, and caches the PNG locally. Nothing is read, decoded or published
 // while the replay mode is active (platform/replay.h).
 //
@@ -182,6 +184,9 @@ struct Snapshot {
     // True while the replay mode is active: the server then answers the
     // snapshot endpoint with 503 and never reads the engine.
     bool replay = false;
+    // True while no fresh sample is available (start-up, loading screen, or
+    // right after ForgetWorld): Pump publishes this safe empty state.
+    bool loading = false;
     // True once the reader found the engine (CBaldurChitin).
     bool ready = false;
     bool hasGame = false;
@@ -360,10 +365,11 @@ void SetStateTicker(StateTicker ticker);
 // The embedded Web App: one HTML page, plain JS, no external dependency.
 const std::string& WebAppHtml();
 
-// The engine's read side (src/CompanionSources.cpp). Called on the main
-// thread while pumping the window.
+// The engine's read side (src/CompanionSources.cpp). Called on the AI thread
+// by SampleWorld at the end of an AI update, never from the window thread.
 using SnapshotReader = void (*)(Snapshot* snapshot);
-void SetSnapshotReader(SnapshotReader reader);
+// Returns the reader set before (like platform::gamepad::SetWorldReader).
+SnapshotReader SetSnapshotReader(SnapshotReader reader);
 
 // The engine's asset renderer (src/CompanionAssets.cpp): decodes one asset
 // request (BAM frame, MOS crop, BMP portrait or the area map with fog of war)
@@ -404,10 +410,22 @@ const std::string& Token();
 // True while the server socket is listening.
 bool Listening();
 
+// Called on the AI thread at the end of each AI update (CBaldurChitin::
+// AsynchronousUpdate), the one place where the party, the area's objects and
+// the dialog's lines cannot be changed or freed meanwhile: reads the snapshot
+// through the registered reader (at most every 250 ms) and keeps a copy for
+// the main thread's Pump. A no-op while the server is not running or in
+// replay.
+void SampleWorld();
+// The engine shows a loading screen (or the server stops): the sample is no
+// longer valid. Pump publishes a loading snapshot until the next SampleWorld.
+void ForgetWorld();
+
 // Called on the main thread from platform::window::PumpEvents, after the
 // replay and script checks. A no-op unless enabled and listening; ticks the
 // targeting state, runs at most one queued command, and (not in the replay
-// mode) refreshes and publishes the snapshot at most every 250 ms.
+// mode) publishes the SampleWorld copy as JSON at most every 250 ms. Never
+// calls the engine's reader itself.
 void Pump();
 
 // Stops the server thread and closes the socket.

@@ -49,6 +49,44 @@ struct CompanionGuard {
     ~CompanionGuard() { Shutdown(); }
 };
 
+// Restores the registered snapshot reader (the engine's ReadSnapshot from
+// CompanionSources.cpp) after a test installs a fake one.
+struct SnapshotReaderGuard {
+    explicit SnapshotReaderGuard(SnapshotReader reader)
+        : previous(SetSnapshotReader(reader))
+    {
+    }
+    ~SnapshotReaderGuard() { SetSnapshotReader(previous); }
+    SnapshotReader previous;
+};
+
+struct ReplayGuard {
+    ~ReplayGuard() { platform::replay::SetActiveForTest(0); }
+};
+
+std::atomic<int> g_fakeReaderCalls { 0 };
+
+// A deterministic snapshot source for the SampleWorld/Pump unit tests: it
+// never touches the engine and fills a recognisable, internally consistent
+// snapshot every time it is called.
+void FakeSnapshotReader(Snapshot* snapshot)
+{
+    g_fakeReaderCalls.fetch_add(1);
+    snapshot->ready = true;
+    snapshot->hasGame = true;
+    snapshot->screen = "sampled";
+    snapshot->area = "TESTSAMPLE";
+    snapshot->areaName = "Test Sample Area";
+    snapshot->partyGold = 123;
+    Member member;
+    member.id = 7;
+    member.present = true;
+    member.name = "CONCURRENT";
+    member.hp = 42;
+    member.maxHp = 42;
+    snapshot->party.push_back(member);
+}
+
 // One HTTP request over loopback, returning the raw response (Connection: close).
 std::string HttpExchange(int port, const std::string& method, const std::string& target, const std::string& tokenHeader = std::string(), const std::string& body = std::string())
 {
@@ -959,6 +997,197 @@ TEST_CASE("companion: PNG encoder writes ARGB pixels in R, G, B, A scanline orde
         90, 95, 105, 255 // stone: R, G, B, A
     };
     CHECK(raw == expected);
+}
+
+TEST_CASE("companion: Pump publishes only what SampleWorld read, never the reader itself", "[companion]")
+{
+    CompanionGuard guard;
+    ForgetWorld();
+    g_fakeReaderCalls.store(0);
+    SnapshotReaderGuard reader(&FakeSnapshotReader);
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+    REQUIRE(token.size() == 32);
+
+    // No SampleWorld yet: Pump must not touch the reader and serves a valid
+    // loading snapshot instead of a stale or half-built one.
+    Pump();
+    std::string response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(g_fakeReaderCalls.load() == 0);
+    CHECK(response.find("\"loading\": true") != std::string::npos);
+    CHECK(response.find("\"ready\": false") != std::string::npos);
+    CHECK(response.find("TESTSAMPLE") == std::string::npos);
+
+    // SampleWorld reads the engine on the AI thread; Pump only publishes the
+    // copy and never calls the reader again.
+    SampleWorld();
+    CHECK(g_fakeReaderCalls.load() == 1);
+    Pump();
+    response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(g_fakeReaderCalls.load() == 1);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("\"loading\": false") != std::string::npos);
+    CHECK(response.find("\"screen\": \"sampled\"") != std::string::npos);
+    CHECK(response.find("\"area\": \"TESTSAMPLE\"") != std::string::npos);
+    CHECK(response.find("\"name\": \"CONCURRENT\"") != std::string::npos);
+    CHECK(response.find("\"gold\": 123") != std::string::npos);
+
+    // The AI-thread sample is throttled to ~250 ms; a second call right away
+    // does not read the engine again.
+    SampleWorld();
+    CHECK(g_fakeReaderCalls.load() == 1);
+    SetEnabled(false);
+}
+
+TEST_CASE("companion: ForgetWorld stops serving the pre-load snapshot until the next SampleWorld", "[companion]")
+{
+    CompanionGuard guard;
+    ForgetWorld();
+    g_fakeReaderCalls.store(0);
+    SnapshotReaderGuard reader(&FakeSnapshotReader);
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+
+    SampleWorld();
+    REQUIRE(g_fakeReaderCalls.load() == 1);
+    Pump();
+    std::string response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(response.find("TESTSAMPLE") != std::string::npos);
+    CHECK(response.find("\"loading\": false") != std::string::npos);
+
+    // A loading screen: the pre-load sample is gone at once, even before Pump.
+    ForgetWorld();
+    response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("TESTSAMPLE") == std::string::npos);
+    CHECK(response.find("\"screen\": \"sampled\"") == std::string::npos);
+
+    // The next Pump publishes the explicit loading state, not the old sample,
+    // and never calls the reader on its own.
+    Pump();
+    response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(g_fakeReaderCalls.load() == 1);
+    CHECK(response.find("\"loading\": true") != std::string::npos);
+    CHECK(response.find("\"ready\": false") != std::string::npos);
+    CHECK(response.find("TESTSAMPLE") == std::string::npos);
+
+    // The first SampleWorld after ForgetWorld is on demand (not throttled),
+    // and the next Pump publishes the fresh sample straight away.
+    SampleWorld();
+    CHECK(g_fakeReaderCalls.load() == 2);
+    Pump();
+    response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(response.find("\"loading\": false") != std::string::npos);
+    CHECK(response.find("TESTSAMPLE") != std::string::npos);
+    SetEnabled(false);
+}
+
+TEST_CASE("companion: SampleWorld and ForgetWorld are clean no-ops with the server off or replay active", "[companion]")
+{
+    CompanionGuard guard;
+    ReplayGuard replayGuard;
+    ForgetWorld();
+    g_fakeReaderCalls.store(0);
+    SnapshotReaderGuard reader(&FakeSnapshotReader);
+
+    // Server stopped: no reader call, ForgetWorld is harmless.
+    SetEnabled(false);
+    SampleWorld();
+    CHECK(g_fakeReaderCalls.load() == 0);
+    ForgetWorld();
+    CHECK(g_fakeReaderCalls.load() == 0);
+
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+
+    // Replay: no reader call, ForgetWorld is harmless, the route answers 503.
+    platform::replay::SetActiveForTest(1);
+    SampleWorld();
+    CHECK(g_fakeReaderCalls.load() == 0);
+    ForgetWorld();
+    CHECK(g_fakeReaderCalls.load() == 0);
+    Pump();
+    std::string response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 503 Service Unavailable\r\n"));
+
+    // Leaving replay samples again on demand.
+    platform::replay::SetActiveForTest(0);
+    SampleWorld();
+    CHECK(g_fakeReaderCalls.load() == 1);
+    Pump();
+    response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    CHECK(response.find("\"loading\": false") != std::string::npos);
+    CHECK(response.find("TESTSAMPLE") != std::string::npos);
+    SetEnabled(false);
+}
+
+TEST_CASE("companion: concurrent SampleWorld, ForgetWorld and Pump stay consistent", "[companion]")
+{
+    CompanionGuard guard;
+    ForgetWorld();
+    g_fakeReaderCalls.store(0);
+    SnapshotReaderGuard reader(&FakeSnapshotReader);
+    SetPort(0);
+    SetEnabled(true);
+    REQUIRE(Listening());
+    const int port = Port();
+    const std::string token = Token();
+
+    std::atomic<bool> stop { false };
+    std::thread sampler([&] {
+        for (int i = 0; i < 400 && !stop.load(); ++i) {
+            SampleWorld();
+            std::this_thread::yield();
+        }
+    });
+    std::thread forgetter([&] {
+        for (int i = 0; i < 400 && !stop.load(); ++i) {
+            ForgetWorld();
+            std::this_thread::yield();
+        }
+    });
+    for (int i = 0; i < 400; ++i) {
+        Pump();
+        std::this_thread::yield();
+    }
+    stop.store(true);
+    sampler.join();
+    forgetter.join();
+
+    // After the storm, a pump publishes either the loading state or a
+    // complete, uncorrupted sample (never a torn snapshot).
+    Pump();
+    const std::string response = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(StartsWith(response, "HTTP/1.1 200 OK\r\n"));
+    const bool loading = response.find("\"loading\": true") != std::string::npos;
+    const bool sampled = response.find("\"loading\": false") != std::string::npos;
+    CHECK((loading || sampled));
+    CHECK(response.find("\"replay\": false") != std::string::npos);
+    if (sampled) {
+        CHECK(response.find("\"screen\": \"sampled\"") != std::string::npos);
+        CHECK(response.find("\"area\": \"TESTSAMPLE\"") != std::string::npos);
+        CHECK(response.find("\"name\": \"CONCURRENT\"") != std::string::npos);
+        CHECK(response.find("\"hp\": 42, \"max_hp\": 42") != std::string::npos);
+        CHECK(response.find("\"gold\": 123") != std::string::npos);
+    }
+    SampleWorld();
+    Pump();
+    const std::string fresh = HttpGet(port, "/api/snapshot?t=" + token);
+    CHECK(fresh.find("\"loading\": false") != std::string::npos);
+    CHECK(fresh.find("TESTSAMPLE") != std::string::npos);
+    CHECK(fresh.find("\"name\": \"CONCURRENT\"") != std::string::npos);
+    SetEnabled(false);
 }
 
 TEST_CASE("companion: the engine's read side fills the snapshot in AR1000", "[companion][data]")
