@@ -711,6 +711,46 @@ html,body{margin:0;padding:0;width:100%;height:100%;background:#050505;overflow:
 .equip-row.sel{border-color:#e2b65c;box-shadow:0 0 10px rgba(226,182,92,.35),inset 0 0 10px rgba(226,182,92,.15)}
 .conn-err{position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:90;padding:6px 16px;border-radius:3px;border:1px solid #e0654d;background:rgba(30,12,9,.94);color:#ffd0c2;font-size:16px;letter-spacing:.04em;box-shadow:0 4px 14px rgba(0,0,0,.8)}
 
+)HTML" + R"HTML(/* ---------- p4a-ui-fixes polish ---------- */
+/* P1-2 status overlay (loading / main menu / replay / waiting) */
+.status-overlay{position:absolute;inset:0;z-index:70;display:flex;align-items:center;justify-content:center}
+.status-slab{width:940px;max-width:92%;padding:54px 64px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:18px}
+.status-slab .st-title{font-family:"Palatino Linotype",Palatino,Georgia,serif;font-size:44px;line-height:1.1;color:#ffe9b0;letter-spacing:.04em;text-shadow:0 2px 5px #000}
+.status-slab .st-sub{font-size:22px;letter-spacing:.06em;color:#e4d9c0}
+.status-slab .st-orb{width:92px;height:92px;border-radius:50%;border:2px solid #c9a55a;background:radial-gradient(circle at 50% 40%,#3a3224,#0a0806 78%);box-shadow:0 0 24px rgba(230,184,92,.4),inset 0 2px 6px rgba(255,235,180,.2)}
+.screen.v-status .dock{display:none}
+.dialog-chip{display:none;flex:none;height:38px;padding:0 14px;font-size:16px;letter-spacing:.08em;border-color:#8fc4ff;color:#e6f3ff;background:linear-gradient(180deg,rgba(24,52,88,.97),rgba(10,20,34,.98));box-shadow:0 0 14px rgba(110,175,255,.55),inset 0 1px 0 rgba(200,230,255,.35)}
+.dialog-chip.on{display:inline-flex}
+.map-chips .dialog-chip{height:26px;min-height:26px;padding:0 8px;line-height:24px;font-size:15px}
+/* P1-9 banner Cancel button contrast */
+.target-banner .btn-med{background-image:var(--img_button_med_focus);filter:brightness(1.3) contrast(1.1);font-weight:700;color:#fff8e6;border:2px solid #ffe08a;border-radius:3px;box-shadow:0 0 0 1px #2a2214,0 0 14px rgba(255,220,140,.55)}
+/* P1-4 visibly muted unavailable actions */
+.btn[disabled],.cmd-btn.disabled,.qs.disabled{opacity:.48;cursor:not-allowed;filter:grayscale(.35) brightness(.85)}
+.btn[disabled]:hover,.cmd-btn.disabled:hover{filter:grayscale(.35) brightness(.85);transform:none}
+.qs.disabled:hover .qs-slot{filter:none}
+.equip-row.empty{cursor:default}
+/* P1-12 / P1-5 / visuals: wide layout refinements */
+.v-spells .content{display:flex;flex-direction:column}
+.spells-top{height:auto;min-height:96px;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px;flex:none}
+.spells-top .caster-toggle{flex-wrap:wrap;max-width:100%;min-width:0}
+.spells-top .book-tabs{flex-wrap:wrap;min-width:0}
+.level-pills{flex:1 1 100%;min-width:0;overflow-x:auto;overflow-y:hidden;justify-content:flex-start;height:96px}
+.spells-grid{flex:1;min-height:0;height:auto}
+.v-spells.armed .spells-grid{height:auto}
+.enemy-hpbar{width:100%;flex:none}
+.enemy-hpfill{display:block;width:100%}
+/* Party / gear / journal polish */
+.equip-list{gap:4px;padding-bottom:4px}
+.equip-row{height:48px}
+.filter-row{gap:4px;padding:0 4px 0 2px}
+.chip-btn{padding:0 10px;font-size:15px;letter-spacing:.04em}
+.backpack-grid{grid-template-columns:repeat(4,1fr);grid-template-rows:none;grid-auto-rows:148px;overflow-y:auto;align-content:start;gap:8px;padding:10px 10px 12px}
+.bag-slot img{width:100px;height:100px;max-width:74%;max-height:74%}
+.jhead{min-width:0}
+.jtabs{flex:0 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden}
+.jtab{flex:0 0 auto}
+.jsearch-wrap{flex:1 1 240px;min-width:160px}
+.dropcap{margin:6px 10px 4px 0;padding:0 1px 2px}
 )HTML" + R"HTML(/* ---------- responsive narrow / portrait second-monitor layout ---------- */
 @media (max-aspect-ratio: 11/10), (max-width: 900px) and (orientation: portrait){
 html,body{height:100%;overflow:hidden}
@@ -893,7 +933,7 @@ html,body{height:100%;overflow:hidden}
 .gear-footer .gold-box .gv{font-size:17px;right:8px}
 .filter-row{flex-wrap:wrap;height:44px;gap:5px;padding:2px 0;align-items:center;overflow:visible}
 .chip-btn{height:34px;padding:0 9px;font-size:15px}
-.backpack-grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:none;gap:5px;padding:6px}
+.backpack-grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:none;grid-auto-rows:auto;gap:5px;padding:6px;overflow:visible}
 .bag-slot{aspect-ratio:1/1}
 .bag-slot img{width:58%;height:58%}
 .bag-stack{right:4px;bottom:3px;font-size:15px;line-height:18px}
@@ -1120,6 +1160,7 @@ html,body{height:100%;overflow:hidden}
 // Assets are decoded at runtime from the player's own IWD2 install:
 // /api/asset?type=mos /api/asset?type=bam /api/asset?type=bmp /api/asset?type=map
 var TOKEN = new URLSearchParams(location.search).get("t") || "";
+var BOOT = "b" + Math.random().toString(36).slice(2) + Date.now().toString(36);
 var API = "/api/snapshot?t=" + encodeURIComponent(TOKEN);
 function assetBase() { return "/api/asset?t=" + encodeURIComponent(TOKEN); }
 function bamUrl(name, frame) { return assetBase() + "&type=bam&name=" + encodeURIComponent(name) + "&frame=" + (frame || 0); }
@@ -1383,7 +1424,6 @@ function normMember(raw, idx) {
 function ingest() {
   var s = SNAPSHOT || {};
   D.party = (s.party || []).map(normMember);
-  if (!D.party.length) D.party = [normMember({}, 0)];
   D.enemies = (s.enemies || []).map(function (e, i) {
     return {
       idx: i, id: e.id, name: e.name || ("#" + e.id), x: e.x || 0, y: e.y || 0,
@@ -1399,7 +1439,20 @@ function caps() { return (SNAPSHOT && SNAPSHOT.capabilities) || {}; }
 function canTarget() { return !!(caps().targeting && SNAPSHOT && SNAPSHOT.world_active); }
 function areaCode() { return (SNAPSHOT && SNAPSHOT.area) || ""; }
 function areaName() { return (SNAPSHOT && SNAPSHOT.area_name) || areaCode() || "No area"; }
-function member() { return D.party[Math.min(S.active, D.party.length - 1)]; }
+function member() { return D.party[Math.min(S.active, D.party.length - 1)] || null; }
+function statusOverlayInfo() {
+  var s = SNAPSHOT;
+  if (!s) return { title: "Waiting for the TV…", sub: "Connecting to the game session." };
+  if (s.replay) return { title: "Replay active — companion paused", sub: "The companion resumes when the replay ends." };
+  if (!s.ready || s.loading) return { title: "Loading area…", sub: "The TV is loading the next area." };
+  if (!s.has_game) return { title: "In the main menu on the TV", sub: "Start or load a game on the TV to continue." };
+  if (!D.party.length) return { title: "Waiting for the TV…", sub: "No party data yet." };
+  return null;
+}
+function statusOverlayHTML(info) {
+  return '<div class="status-overlay"><div class="status-slab slate brass"><div class="st-orb"></div>'
+    + '<div class="st-title">' + esc(info.title) + '</div><div class="st-sub">' + esc(info.sub) + '</div></div></div>';
+}
 function isUsableItem(it) {
   if (!it) return false;
   if (it.slot >= 11 && it.slot <= 17) return true;
@@ -1407,6 +1460,12 @@ function isUsableItem(it) {
   return /potion|scroll|wand|rod|oil|elixir|flask|vial/i.test((it.name || "") + " " + (it.resref || ""));
 }
 function itemKey(it) { return it.slot + ":" + it.resref; }
+function slotLabel(it) {
+  var slot = (it && typeof it === "object") ? it.slot : it;
+  if (slot >= 18 && slot <= 41) return "Backpack";
+  if (SLOT_NAMES[slot]) return SLOT_NAMES[slot];
+  return "Carried";
+}
 function itemIconUrl(it) { return bamUrl(it.icon || it.resref || "ISTONE", 0); }
 function itemCategory(it) {
   var t = ((it.name || "") + " " + (it.resref || "")).toLowerCase();
@@ -1502,8 +1561,9 @@ function stripSubText() {
   return parts.filter(function (p) { return p; }).join(" · ");
 }
 function stripHTML(activeIdx) {
+  var dialogOn = !!(SNAPSHOT && SNAPSHOT.dialog_active);
   return '<div class="strip">' + D.party.map(function (m, i) { return memberCard(m, i, activeIdx === undefined ? S.active === i : activeIdx === i); }).join("")
-    + '<div class="strip-right"><div class="strip-plaque plaque"><div class="sp1">ICEWIND DALE II</div><div class="sp2" id="stripSub">' + esc(stripSubText()) + '</div><span class="sp-gem" title="Connection healthy"></span></div></div></div>';
+    + '<div class="strip-right"><span class="chip dialog-chip' + (dialogOn ? " on" : "") + '" id="stripDialogChip">Dialog active on TV</span><div class="strip-plaque plaque"><div class="sp1">ICEWIND DALE II</div><div class="sp2" id="stripSub">' + esc(stripSubText()) + '</div><span class="sp-gem" title="Connection healthy"></span></div></div></div>';
 }
 function exploredPct() {
   var s = SNAPSHOT || {};
@@ -1513,14 +1573,27 @@ function exploredPct() {
   if (total <= 0) return null;
   return Math.max(0, Math.min(100, Math.round(100 * (s.explored || 0) / total)));
 }
+function casterLabel(idx) {
+  var i = idx === undefined ? S.active : idx;
+  var mm = null;
+  D.party.forEach(function (p) { if (!mm && p.idx === i) mm = p; });
+  if (!mm) mm = D.party[i] || null;
+  return mm ? (mm.full || mm.name || "Party") : "Party";
+}
+function armMatches(tl, resref, memberIdx) {
+  if (!tl || !resref) return false;
+  if (tl.resref !== resref) return false;
+  if (tl.member === undefined || tl.member === null) return true;
+  return Number(tl.member) === Number(memberIdx);
+}
 function targetingLive() {
   var t = SNAPSHOT && SNAPSHOT.targeting;
   if (t && t.armed) {
     var icon = t.icon || "";
     var kind = /^SP/i.test(icon) ? "Spell" : (/^I/i.test(icon) ? "Item" : "Ability");
     return { kind: kind,
-      name: t.name || "Ability", sub: "Member " + ((t.member || 0) + 1) + " · " + (t.state === 1 ? "ground point" : (t.state === 2 ? "target" : "aim")),
-      iconName: icon, iconFrame: 0 };
+      name: t.name || "Ability", sub: casterLabel(t.member) + " · " + (t.state === 1 ? "ground point" : (t.state === 2 ? "target" : "aim")),
+      member: t.member, iconName: icon, iconFrame: 0 };
   }
   if (S.armed) return S.armed;
   return null;
@@ -1528,7 +1601,7 @@ function targetingLive() {
 function updateBanner() {
   var tb = document.getElementById("tbanner");
   if (!tb) return;
-  var a = targetingLive();
+  var a = S.view === "menu" ? null : targetingLive();
   if (!a) {
     if (last.banner !== "") {
       tb.classList.remove("show");
@@ -1537,7 +1610,7 @@ function updateBanner() {
     }
     return;
   }
-  var iconUrl = a.resref ? bamUrl(a.resref, 0) : (a.iconName ? bamUrl(a.iconName, a.iconFrame || 0) : "");
+  var iconUrl = a.iconName ? bamUrl(a.iconName, a.iconFrame || 0) : (a.resref ? bamUrl(a.resref, 0) : "");
   var key = [a.kind || "Spell", a.name || "Ability", a.sub || "", iconUrl].join("|");
   if (key === last.banner) return;
   last.banner = key;
@@ -1590,10 +1663,10 @@ function quickItemsHTML(m) {
   if (!usable.length) return '<div class="tiny" style="padding:4px 2px">No quick items in inventory.</div>';
   return usable.map(function (it) {
     var tl = targetingLive();
-    var armed = tl && tl.resref === it.resref && tl.member === m.idx;
-    return '<button class="qi' + (armed ? " armed" : "") + '" data-act="arm-item" data-idx="' + m.inventory.indexOf(it) + '" data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(it.name || it.resref) + '">'
+    var armed = armMatches(tl, it.resref, m.idx);
+    return '<button class="qi' + (armed ? " armed" : "") + '" data-act="arm-item" data-idx="' + m.inventory.indexOf(it) + '" data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(it.name || it.resref) + '" data-icon="' + esc(it.icon || "") + '">'
       + '<span class="qi-slot">' + imgTag(itemIconUrl(it), "") + '</span>'
-      + '<span class="qi-txt"><b>' + esc(it.name || it.resref) + '</b><small>Slot ' + (SLOT_NAMES[it.slot] || it.slot) + '</small></span>'
+      + '<span class="qi-txt"><b>' + esc(it.name || it.resref) + '</b><small>' + esc(slotLabel(it)) + '</small></span>'
       + '<span class="qi-cnt num">×1</span></button>';
   }).join("");
 }
@@ -1622,8 +1695,8 @@ function mapHTML() {
   var quickInner = "";
   if (spells.length) {
     var spellSlots = spells.map(function (sp) {
-      var armed = targetingLive() && targetingLive().resref === sp.resref;
-      return '<button class="qs' + (armed ? " armed" : "") + '" data-act="arm-spell" data-list="' + sp.list + '" data-level="' + sp.level + '" data-resref="' + esc(sp.resref) + '" data-name="' + esc(sp.name || sp.resref) + '">'
+      var armed = armMatches(targetingLive(), sp.resref, m.idx);
+      return '<button class="qs' + (armed ? " armed" : "") + '" data-act="arm-spell" data-list="' + sp.list + '" data-level="' + sp.level + '" data-resref="' + esc(sp.resref) + '" data-name="' + esc(sp.name || sp.resref) + '" data-icon="' + esc(sp.icon || "") + '">'
         + '<div class="qs-slot">' + imgTag(bamUrl(sp.icon || sp.resref, 0), "") + '<span class="qs-cnt num">' + sp.castable + '/' + sp.memorized + '</span></div>'
         + '<div class="qs-lbl">' + esc(sp.name || sp.resref) + '</div></button>';
     }).join("");
@@ -1633,7 +1706,7 @@ function mapHTML() {
     var weapons = equippedItems(m).filter(function (it) { return it.slot >= 43 || it.slot === 9; }).slice(0, 3);
     if (weapons.length) {
       var weaponSlots = weapons.map(function (it) {
-        return '<button class="qs" data-act="cmd-toast" data-msg="' + esc((it.name || it.resref) + " — quick weapon on TV") + '"><div class="qs-slot">' + imgTag(itemIconUrl(it), "") + '</div><div class="qs-lbl">' + esc(it.name || it.resref) + '</div></button>';
+        return '<div class="qs disabled" title="Equipped weapon · quick weapon on TV"><div class="qs-slot">' + imgTag(itemIconUrl(it), "") + '</div><div class="qs-lbl">' + esc(it.name || it.resref) + '</div></div>';
       }).join("");
       quickInner += '<div class="mq-head"><span class="mq-name">' + esc(m.full) + '<small>Quick Weapons · ' + esc(m.cls) + ' ' + m.lvl + '</small></span><span class="tiny">Equipped</span></div>'
         + '<div class="mq-slots">' + weaponSlots + '</div>';
@@ -1660,15 +1733,15 @@ function mapHTML() {
     + '<div><div class="info-k">Time &amp; Weather</div><div class="info-v" id="mapTime">' + esc(timeLine) + '</div></div>'
     + '</div>'
     + '<div class="map-cmds">'
-    + '<button class="cmd-btn' + (s.paused ? " paused" : "") + '" id="mapPauseBtn" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-orb">' + imgTag(A.pause_sage_orb, "") + '</span><span class="cmd-txt"><span class="cmd-l" id="mapPauseLabel">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="cmd-s" id="mapPauseSub">' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></button>'
-    + '<button class="cmd-btn" data-act="cmd-toast" data-msg="Select All is a TV-side action (P4c)"><img class="cic" src="' + esc(A.act_select_all) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Select All</span><span class="cmd-s" id="mapSelectSub">' + D.party.length + ' party members</span></span></button>'
-    + '<button class="cmd-btn" id="mapAiBtn" data-act="cmd-toast" data-msg="Party AI ' + (s.party_ai ? "is ON" : "is OFF") + ' on TV"><img class="cic" src="' + esc(A.act_ai) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Party AI</span><span class="cmd-s" id="mapAiSub">' + (s.party_ai ? "ON · read-only status" : "OFF · read-only status") + '</span></span></button>'
-    + '<button class="cmd-btn" data-act="cmd-toast" data-msg="Rest and heal with the pad (CAMP &amp; HEAL on TV)"><img class="cic" src="' + esc(A.act_rest) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Rest</span><span class="cmd-s">CAMP &amp; HEAL (TV)</span></span></button>'
+    + '<button class="cmd-btn disabled' + (s.paused ? " paused" : "") + '" id="mapPauseBtn" disabled title="Pause on the TV with the pad (START)"><span class="sage-orb">' + imgTag(A.pause_sage_orb, "") + '</span><span class="cmd-txt"><span class="cmd-l" id="mapPauseLabel">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="cmd-s" id="mapPauseSub">' + (s.paused ? "PAUSED · TV PAD START" : "LIVE · TV PAD START") + '</span></span></button>'
+    + '<button class="cmd-btn disabled" disabled title="Select all on the TV with the pad quick wheel"><img class="cic" src="' + esc(A.act_select_all) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Select All</span><span class="cmd-s" id="mapSelectSub">' + D.party.length + ' party members · TV pad</span></span></button>'
+    + '<button class="cmd-btn disabled" id="mapAiBtn" disabled title="Toggle party AI on the TV with the pad quick wheel"><img class="cic" src="' + esc(A.act_ai) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Party AI</span><span class="cmd-s" id="mapAiSub">' + (s.party_ai ? "ON · TV pad" : "OFF · TV pad") + '</span></span></button>'
+    + '<button class="cmd-btn disabled" disabled title="Rest on the TV with the pad quick wheel"><img class="cic" src="' + esc(A.act_rest) + '" alt=""><span class="cmd-txt"><span class="cmd-l">Rest</span><span class="cmd-s">CAMP &amp; HEAL (TV)</span></span></button>'
     + '</div>'
     + '<div class="map-quick slate brass" id="mapQuick">' + quickInner + '</div>'
     + '</div>'
     + '<div class="map-frame"><div class="map-view">'
-    + '<div class="map-topbar"><div class="map-chips"><span class="chip" id="mapChipArea">' + esc(mapA || "—") + ' · ' + esc(areaName()) + '</span><span class="chip gold" id="mapChipParty">Party ×' + D.party.length + '</span><span class="chip red" id="mapChipHostiles">Hostiles ×' + D.enemies.length + '</span></div>'
+    + '<div class="map-topbar"><div class="map-chips"><span class="chip" id="mapChipArea">' + esc(mapA || "—") + ' · ' + esc(areaName()) + '</span><span class="chip gold" id="mapChipParty">Party ×' + D.party.length + '</span><span class="chip red" id="mapChipHostiles">Hostiles ×' + D.enemies.length + '</span><span class="chip dialog-chip' + (s.dialog_active ? " on" : "") + '" id="mapDialogChip">Dialog active on TV</span></div>'
     + '<div class="map-ctrls"><button class="map-ctrl" data-act="map-zoom" data-d="in" title="Zoom in">+</button><button class="map-ctrl" data-act="map-zoom" data-d="out" title="Zoom out">−</button><button class="map-ctrl reset" data-act="map-zoom" data-d="reset">Reset</button></div></div>'
     + '<div class="map-canvas"><div class="map-world" id="mapWorld" style="transform:scale(' + S.mapZoom + ');background-image:' + (mapUrlCur ? "url('" + mapUrlCur + "')" : "none") + '"><div class="fog-of-war"></div>' + enemyHtml + tokenHtml + '</div></div>'
     + '<div class="map-callout' + (S.mapCalloutClosed ? " hidden" : "") + '" id="mapCallout"><img class="cc-pin" id="mapCalloutImg" src="' + esc(calloutImg) + '" alt=""><div class="cc-body"><div class="cc-k" id="mapCalloutKicker">' + esc(calloutKicker) + '</div><div class="cc-t" id="mapCalloutTitle">' + esc(calloutTitle) + '</div><div class="cc-d" id="mapCalloutDesc">' + esc(calloutDesc) + '</div></div><button class="cc-close" data-act="map-callout-close" title="Dismiss callout">×</button></div>'
@@ -1685,6 +1758,7 @@ function applyMapUrl(url) {
   if (w) w.style.backgroundImage = url ? "url('" + url + "')" : "none";
 }
 function resetMapImageForArea(area) {
+  if (S.mapImgArea !== area) S.mapZoom = 1;
   S.mapImgArea = area;
   S.mapImgKey = "";
   S.mapImgToken += 1;
@@ -1750,7 +1824,7 @@ function requestMapImage(area, explored) {
   if (S.mapImgKey === key || S.mapImgInFlight) return;
   scheduleMapPreload(0);
 }
-function syncMapView() {
+)HTML" + R"HTML(function syncMapView() {
   var s = SNAPSHOT || {};
   var m = member();
   var ms = s.map_size || {};
@@ -1826,32 +1900,29 @@ function syncMapView() {
   weather = weather.charAt(0).toUpperCase() + weather.slice(1);
   setText("mapTime", "Day " + (gt.day || 0) + (hour ? " · " + hour : "") + " · " + weather);
   var pb = document.getElementById("mapPauseBtn");
-  if (pb) {
-    pb.classList.toggle("paused", !!s.paused);
-    pb.setAttribute("data-msg", s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)");
-  }
+  if (pb) pb.classList.toggle("paused", !!s.paused);
   setText("mapPauseLabel", s.paused ? "Resume Time" : "Pause Time");
-  setText("mapPauseSub", s.paused ? "PAUSED · ON TV" : "LIVE · ON TV");
-  var ai = document.getElementById("mapAiBtn");
-  if (ai) ai.setAttribute("data-msg", "Party AI " + (s.party_ai ? "is ON" : "is OFF") + " on TV");
-  setText("mapAiSub", s.party_ai ? "ON · read-only status" : "OFF · read-only status");
-  setText("mapSelectSub", D.party.length + " party members");
+  setText("mapPauseSub", s.paused ? "PAUSED · TV PAD START" : "LIVE · TV PAD START");
+  setText("mapAiSub", s.party_ai ? "ON · TV pad" : "OFF · TV pad");
+  setText("mapSelectSub", D.party.length + " party members · TV pad");
   setText("mapEffectsCnt", plural(m.effects.length, "active effect"));
   setText("mapChipArea", (mapA || "—") + " · " + areaName());
   setText("mapChipParty", "Party ×" + D.party.length);
   setText("mapChipHostiles", "Hostiles ×" + D.enemies.length);
+  var dchip = document.getElementById("mapDialogChip");
+  if (dchip) dchip.classList.toggle("on", !!s.dialog_active);
   var tl = targetingLive();
   var quick = document.getElementById("mapQuick");
   if (quick) {
     quick.querySelectorAll(".qs[data-act='arm-spell']").forEach(function (el) {
-      el.classList.toggle("armed", !!(tl && tl.resref && tl.resref === el.getAttribute("data-resref")));
+      el.classList.toggle("armed", armMatches(tl, el.getAttribute("data-resref"), m.idx));
     });
     quick.querySelectorAll(".qi").forEach(function (el) {
-      el.classList.toggle("armed", !!(tl && tl.resref === el.getAttribute("data-resref") && tl.member === m.idx));
+      el.classList.toggle("armed", armMatches(tl, el.getAttribute("data-resref"), m.idx));
     });
   }
 
-  // Callout content (Area Overview / Hostile / World Map).
+)HTML" + R"HTML(  // Callout content (Area Overview / Hostile / World Map).
   var calloutKicker = "Area Overview";
   var calloutTitle = areaName();
   var calloutDesc = D.party.length + " party · " + plural(D.enemies.length, "hostile") + " · " + plural(D.doors.length, "door") + " · " + plural(D.containers.length, "container");
@@ -1872,7 +1943,7 @@ function syncMapView() {
   var callout = document.getElementById("mapCallout");
   if (callout) callout.classList.toggle("hidden", !!S.mapCalloutClosed);
 }
-function mapMemberSig(m) {
+)HTML" + R"HTML(function mapMemberSig(m) {
   return [m.idx, m.id, m.full, m.cls, m.lvl, m.portrait,
     (m.spells || []).map(function (sp) { return [sp.list, sp.level, sp.resref, sp.name, sp.icon, sp.castable, sp.memorized, sp.targeted].join("/"); }).join(","),
     (m.inventory || []).map(function (it) { return [it.slot, it.resref, it.name, it.icon].join("/"); }).join(","),
@@ -1910,12 +1981,9 @@ function ledgerHTML(m) {
     return '<h3>Character Details</h3>'
       + '<div class="led-row"><span class="lk">Race</span><span class="lv">' + esc(m.race) + '</span></div>'
       + '<div class="led-row"><span class="lk">Class</span><span class="lv">' + esc(m.cls) + ' ' + m.lvl + '</span></div>'
-      + '<div class="led-row"><span class="lk">Portrait</span><span class="lv num">' + esc(m.portrait || "—") + '</span></div>'
-      + '<div class="led-row"><span class="lk">Position</span><span class="lv num" id="pvPos">' + m.x + ', ' + m.y + '</span></div>'
-      + '<div class="led-row"><span class="lk">Facing</span><span class="lv num" id="pvFacing">' + m.facing + '</span></div>'
-)HTML" + R"HTML(      + '<div class="led-row"><span class="lk">Morale</span><span class="lv num" id="pvMorale">' + m.morale + '</span></div>'
       + '<div class="led-row"><span class="lk">Encumbrance</span><span class="lv num">' + enc.weight + ' / ' + enc.max + ' lb</span></div>'
-      + '<div class="led-row"><span class="lk">XP</span><span class="lv num">' + fmtNum(m.xp) + '</span></div>';
+      + '<div class="led-row"><span class="lk">XP</span><span class="lv num">' + fmtNum(m.xp) + '</span></div>'
+      + '<div class="led-row"><span class="lk">Next Level</span><span class="lv num">' + fmtNum(xpProgress(m).next) + ' XP</span></div>';
   }
   var ab = m.abilities;
   var effects = m.effects || [];
@@ -1969,11 +2037,11 @@ function partyHTML() {
     + '<div class="id-card"><div class="ik">Encumbrance</div><div class="iv num">' + m.encumbrance.weight + ' / ' + m.encumbrance.max + ' lb</div></div>'
     + '<div class="id-card"><div class="ik">Gold</div><div class="iv num">' + fmtNum(SNAPSHOT && SNAPSHOT.gold || 0) + ' GP</div></div>'
     + '</div>'
-    + '<div class="xp-card slate"><div class="xp-top"><span class="xt">Experience</span><span class="xv num">' + fmtNum(m.xp) + ' / ' + fmtNum(xp.next) + ' XP</span></div><div class="hp-bar"><div class="xp-fill" style="width:' + xp.pct + '%"></div></div></div>'
+    + '<div class="xp-card slate"><div class="xp-top"><span class="xt">Experience</span><span class="xv num">' + xp.pct + '% · ' + fmtNum(Math.max(0, xp.next - m.xp)) + ' XP to next</span></div><div class="hp-bar"><div class="xp-fill" style="width:' + xp.pct + '%"></div></div></div>'
     + '<div class="hp-card slate"><div class="hp-top"><span class="tiny">Hit Points</span><span class="hp-big num">' + m.hp + ' <small>/ ' + m.max + '</small></span></div><div class="hp-bar"><div class="hp-fill ' + hpClass(m) + '" style="width:' + pct + '%"></div></div></div>'
     + '</div></div>'
     + '<div class="party-bottom">'
-    + '<div class="sum-card slate brass"><div class="sv num">' + m.ac + '</div><div class="sk">Armor Class</div><div class="ss">' + esc(m.cls) + '</div></div>'
+    + '<div class="sum-card slate brass"><div class="sv num">' + m.ac + '</div><div class="sk">Armor Class</div><div class="ss">Total AC</div></div>'
     + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.bab) + '</div><div class="sk">BAB</div><div class="ss">Level ' + m.lvl + '</div></div>'
     + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.saves.fort) + '</div><div class="sk">Fortitude</div><div class="ss">Con ' + ab.CON.m + '</div></div>'
     + '<div class="sum-card slate brass"><div class="sv num">' + fmtSigned(m.saves.ref) + '</div><div class="sk">Reflex</div><div class="ss">Dex ' + ab.DEX.m + '</div></div>'
@@ -2018,14 +2086,14 @@ function gearHTML() {
       it = findSlot(slot);
       if (it) used[itemKey(it)] = true;
     }
-    if (!it) return '<div class="equip-row empty" data-act="cmd-toast" data-msg="' + esc(label) + ' slot is empty"><div class="equip-slot"></div><span class="slot-name">' + esc(label) + '</span><span class="item-name dim">— Empty slot —</span></div>';
+    if (!it) return '<div class="equip-row empty" title="' + esc(label) + ' slot is empty"><div class="equip-slot"></div><span class="slot-name">' + esc(label) + '</span><span class="item-name dim">— Empty slot —</span></div>';
     var sel = S.gearSel === itemKey(it);
     return '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(label) + '</span><span class="item-name">' + esc(it.name || it.resref) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
   }).join("");
   equipped.forEach(function (it) {
     if (used[itemKey(it)]) return;
     var sel = S.gearSel === itemKey(it);
-    rows += '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(SLOT_NAMES[it.slot] || ("Slot " + it.slot)) + '</span><span class="item-name">' + esc(it.name || it.resref) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
+    rows += '<button class="equip-row' + (sel ? " sel" : "") + '" style="width:100%;text-align:left" data-act="select-item" data-key="' + esc(itemKey(it)) + '"><div class="equip-slot">' + imgTag(itemIconUrl(it), "") + '</div><span class="slot-name">' + esc(slotLabel(it)) + '</span><span class="item-name">' + esc(it.name || it.resref) + '</span><span class="rarity-dot" style="color:#c9b991;background:#c9b991"></span></button>';
   });
 
   var filters = ["All", "Weapons", "Armor", "Accessories", "Potions", "Scrolls"];
@@ -2034,33 +2102,32 @@ function gearHTML() {
   }).join("");
   var bag = backup.filter(function (it) { return S.gearFilter === "All" || itemCategory(it) === S.gearFilter; });
   var cells = [];
-  bag.slice(0, 16).forEach(function (it) {
+  bag.slice(0, 24).forEach(function (it) {
     var sel = S.gearSel === itemKey(it);
     cells.push('<button class="bag-slot' + (sel ? " sel" : "") + '" data-act="select-item" data-key="' + esc(itemKey(it)) + '">' + imgTag(itemIconUrl(it), "") + '</button>');
   });
-  while (cells.length < 16) cells.push('<div class="bag-slot empty"></div>');
+  while (cells.length < 24) cells.push('<div class="bag-slot empty"></div>');
 
   var selItem = selectedItem(m);
   var detail = "";
   if (selItem) {
     var enc = m.encumbrance;
     var usable = isUsableItem(selItem);
-    var stats = '<div class="stat-line"><span class="sk">Slot</span><span class="sv">' + esc(SLOT_NAMES[selItem.slot] || ("Slot " + selItem.slot)) + '</span></div>'
+    var stats = '<div class="stat-line"><span class="sk">Slot</span><span class="sv">' + esc(slotLabel(selItem)) + '</span></div>'
       + '<div class="stat-line"><span class="sk">Type</span><span class="sv">' + esc(itemCategory(selItem)) + '</span></div>'
-      + '<div class="stat-line"><span class="sk">Resref</span><span class="sv num">' + esc(selItem.resref) + '</span></div>'
-      + '<div class="stat-line"><span class="sk">Icon</span><span class="sv num">' + esc(selItem.icon || "—") + '</span></div>'
+      + '<div class="stat-line"><span class="sk">Carried by</span><span class="sv">' + esc(m.full) + '</span></div>'
       + '<div class="stat-line"><span class="sk">Carry Load</span><span class="sv num">' + enc.weight + ' / ' + enc.max + ' lb</span></div>';
     detail = '<div class="detail-head plaque p-wide"><span class="dsec">Details</span><span class="dname">' + esc(selItem.name || selItem.resref) + '</span><span class="chip gold">' + esc(itemCategory(selItem)) + '</span></div>'
       + '<div class="detail-body slate brass">'
       + '<div class="detail-top"><div class="detail-icon">' + imgTag(itemIconUrl(selItem), "") + '</div><div class="stat-list">' + stats + '</div></div>'
-      + '<div class="compare-box"><div class="cb-h">Item sheet · read-only companion</div><div class="cmp-line"><span class="ck">Item details &amp; comparison</span><span>arrive in P4c</span></div></div>'
+      + '<div class="compare-box"><div class="cb-h">' + (usable ? "Quick item · ready for targeting" : "Equipment · carried by " + esc(m.full)) + '</div><div class="cmp-line"><span class="ck">' + (usable ? "Use it from the Targeting Banner" : "Equipment changes happen on the TV") + '</span></div></div>'
       + '<div class="lore">' + esc(selItem.name || selItem.resref) + ' — carried by ' + esc(m.full) + ' (' + esc(m.cls) + ' ' + m.lvl + ').</div>'
-      + '<div class="gear-extra"><div class="enc-impact"><div class="ei-h"><span class="ei-k">Party member encumbrance</span><span class="ei-v">' + enc.weight + ' → <b>' + enc.max + ' lb</b></span></div>'
+      + '<div class="gear-extra"><div class="enc-impact"><div class="ei-h"><span class="ei-k">Party member encumbrance</span><span class="ei-v">' + enc.weight + ' / <b>' + enc.max + ' lb</b></span></div>'
 )HTML" + R"HTML(      + '<div class="enc-bar"><div class="enc-fill' + (enc.max > 0 && enc.weight > enc.max ? " heavy" : "") + '" style="width:' + (enc.max > 0 ? Math.min(100, Math.round(100 * enc.weight / enc.max)) : 0) + '%"></div></div>'
-      + '<div class="ei-note">' + (usable ? "Usable item — arm it on the TV targeting handoff." : "Equipment — equip actions arrive with P4c writes.") + '</div></div></div>'
-      + '<div class="detail-actions"><button class="btn btn-lrg" data-act="cmd-toast" data-msg="Equip arrives in P4c (read-only companion)">Equip</button>'
-      + (usable && canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-item-detail" data-slot="' + selItem.slot + '" data-resref="' + esc(selItem.resref) + '" data-name="' + esc(selItem.name || selItem.resref) + '">Arm on TV</button>'
-        : '<button class="btn btn-lrg focus" style="opacity:.55" data-act="cmd-toast" data-msg="' + (usable ? "Targeting is not available on this screen" : "This item cannot be armed for targeting") + '">Arm on TV</button>')
+      + '<div class="ei-note">' + (usable ? "Usable item — use it on the TV with the Targeting Banner." : "Equipment — manage it on the TV.") + '</div></div></div>'
+      + '<div class="detail-actions"><button class="btn btn-lrg" disabled title="Equip on the TV">Equip</button>'
+      + (usable && canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-item-detail" data-slot="' + selItem.slot + '" data-resref="' + esc(selItem.resref) + '" data-name="' + esc(selItem.name || selItem.resref) + '" data-icon="' + esc(selItem.icon || "") + '">Use on TV</button>'
+        : '<button class="btn btn-lrg" disabled title="' + (usable ? "Targeting is not available on this screen" : "This item cannot be used for targeting") + '">' + (usable ? "Use on TV" : "Not usable here") + '</button>')
       + '</div></div>';
   } else {
     detail = '<div class="detail-head plaque p-wide"><span class="dsec">Details</span><span class="dname">No items</span><span class="chip">—</span></div><div class="detail-body slate brass"><div class="jr-empty" style="margin:auto">No inventory items carried by this member.</div></div>';
@@ -2118,17 +2185,17 @@ function spellsHTML() {
     slots = prepared.slice(0, 9).map(function (sp, idx) {
       var shape = "slot_square";
       var sel = S.spellSel === sp.resref;
-      var armed = targetingLive() && targetingLive().resref === sp.resref;
-      return '<button class="ready-cell' + (sel ? " sel" : "") + (armed ? " armed" : "") + '" data-act="select-spell" data-resref="' + esc(sp.resref) + '">'
+      var armed = armMatches(targetingLive(), sp.resref, m.idx);
+      return '<button class="ready-cell' + (sel ? " sel" : "") + (armed ? " armed" : "") + '" data-act="select-spell" data-resref="' + esc(sp.resref) + '" data-icon="' + esc(sp.icon || "") + '">'
         + '<div class="ready-slot" style="background-image:var(--img_' + shape + ')">' + imgTag(bamUrl(sp.icon || sp.resref, 0), "") + '<span class="ready-cnt num">' + (sp.castable || 0) + '/' + (sp.memorized || 0) + '</span></div>'
         + '<div class="ready-name">' + esc(sp.name || sp.resref) + '</div></button>';
     }).join("");
   }
   var knownRows = atLevel.length ? atLevel.map(function (sp) {
     var sel = S.spellSel === sp.resref;
-    var armed = targetingLive() && targetingLive().resref === sp.resref;
+    var armed = armMatches(targetingLive(), sp.resref, m.idx);
     var passive = isPassive(sp);
-    return '<button class="known-row' + (sel ? " sel" : "") + (armed ? " armed" : "") + '" data-act="select-spell" data-resref="' + esc(sp.resref) + '">'
+    return '<button class="known-row' + (sel ? " sel" : "") + (armed ? " armed" : "") + '" data-act="select-spell" data-resref="' + esc(sp.resref) + '" data-icon="' + esc(sp.icon || "") + '">'
       + imgTag(bamUrl(sp.icon || sp.resref, 0), "known-ic")
       + '<div class="known-txt"><div class="known-name">' + esc(sp.name || sp.resref) + '</div><div class="known-meta">' + esc(spellListLabel(sp.list)) + ' ' + (sp.level + 1) + ' · ' + (passive ? "Self / Passive" : "Targeted") + '</div></div>'
       + '<div class="known-tags"><span class="chip">' + (passive ? "passive" : "target") + '</span>' + (armed ? '<span class="chip gold">Armed</span>' : '') + '</div></button>';
@@ -2136,7 +2203,7 @@ function spellsHTML() {
   var sel = selectedSpell(m);
   var detail = "";
   if (sel) {
-    var armed = targetingLive() && targetingLive().resref === sel.resref;
+    var armed = armMatches(targetingLive(), sel.resref, m.idx);
     var passive = isPassive(sel);
     var descText = String(sel.desc || "").replace(/\s+/g, " ").trim();
     var hintText = passive ? 'This spell is self-only or passive: it is listed for reference and cannot be armed on TV.' : 'Arm this spell for the TV targeting handoff. Press (A) on the pad to cast at the target, (B) to cancel.';
@@ -2154,8 +2221,8 @@ function spellsHTML() {
       + '</div></div>'
       + '<div class="spell-desc">' + (descText ? '<p style="margin:0 0 12px">' + esc(descText) + '</p><div class="spell-hint" style="text-align:left">' + hintText + '</div>' : hintText) + '</div>'
       + '<div class="spell-actions">'
-      + (passive ? '<button class="btn btn-lrg" style="opacity:.55" data-act="cmd-toast" data-msg="Passive spell — no TV target">Passive · Info only</button>'
-        : (canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-spell-detail" data-list="' + sel.list + '" data-level="' + sel.level + '" data-resref="' + esc(sel.resref) + '" data-name="' + esc(sel.name || sel.resref) + '">Aim &amp; Cast on TV</button>' : '<button class="btn btn-lrg" style="opacity:.55" data-act="cmd-toast" data-msg="Targeting is not available on this screen">Not armable here</button>'))
+      + (passive ? '<button class="btn btn-lrg" disabled title="Passive spell — no TV target">Passive · Info only</button>'
+        : (canTarget() ? '<button class="btn btn-lrg focus" data-act="arm-spell-detail" data-list="' + sel.list + '" data-level="' + sel.level + '" data-resref="' + esc(sel.resref) + '" data-name="' + esc(sel.name || sel.resref) + '" data-icon="' + esc(sel.icon || "") + '">Aim &amp; Cast on TV</button>' : '<button class="btn btn-lrg" disabled title="Targeting is not available on this screen">Not armable here</button>'))
       + '<div class="spell-hint">' + (passive ? 'Passive ability · info only (cannot be armed on TV)' : 'Arms the Targeting Banner on every view · press (A) on the pad to cast, (B) to cancel') + '</div></div>'
       + '</div>';
   } else {
@@ -2197,7 +2264,7 @@ function enemyCardHTML(e) {
     + '<div class="enemy-main"><div class="enemy-name">' + esc(e.name) + '</div><div class="enemy-sub">' + esc(enemySubText(e)) + '</div>'
     + '<div class="enemy-hpbar"><div class="enemy-hpfill" style="width:' + pct + '%"></div></div>'
     + '<div class="enemy-state num">' + enemyStateWord(e) + ' · ' + e.hp + ' / ' + e.max + ' HP</div></div>'
-    + '<div class="enemy-side"><div class="enemy-dist num" style="line-height:1.15">' + esc(enemyStateWord(e)) + '</div><div class="enemy-ac">Hostile</div></div></div>';
+    + '<div class="enemy-side"><div class="enemy-dist num" style="line-height:1.15">' + pct + '%</div><div class="enemy-ac">HP</div></div></div>';
 }
 function doorCardHTML(d) {
   return '<button class="interact-card" data-key="door:' + d.id + '" data-act="cmd-toast" data-msg="' + esc(d.name + (d.locked ? " — Locked" : "") + (d.open ? " — Open" : " — Closed")) + '">'
@@ -2232,31 +2299,36 @@ function tacticsHTML() {
   var quickItems = (m.inventory || []).filter(isUsableItem).slice(0, 3);
   var weapons = equippedItems(m).filter(function (it) { return it.slot >= 43 || it.slot === 9; }).slice(0, 3);
   var deck = "";
+  var deckKeys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "Q", "E", "R", "T"];
+  var deckKeyIdx = 0;
+  function nextKey() { return deckKeys[deckKeyIdx++] || ""; }
   function tile(inner, act, extra, activeKey) {
-    return '<button class="action-tile' + (S.actionActive === activeKey || (activeKey && targetingLive() && targetingLive().resref === activeKey) ? " active" : "") + '" data-act="' + act + '" ' + (extra || "") + '>' + inner + '</button>';
+    var tlNow = targetingLive();
+    var on = S.actionActive === activeKey || (!!activeKey && armMatches(tlNow, activeKey, m.idx));
+    return '<button class="action-tile' + (on ? " active" : "") + '" data-act="' + act + '" ' + (extra || "") + '>' + inner + '</button>';
   }
   function slot(inner, label, cnt, key) {
     return '<div class="action-slot">' + inner + (cnt ? '<span class="slot-cnt num">' + esc(cnt) + '</span>' : '') + '</div><span class="tlbl">' + esc(label) + '</span>' + (key ? '<span class="key">' + esc(key) + '</span>' : '');
   }
-  deck += tile(slot(imgTag(A.combat_attack, "act"), "Attack", "", "1"), "action", 'data-id="attack" data-msg="Attack ready — choose target on TV with the pad"', "attack");
-  deck += tile(slot(imgTag(A.combat_guard, "act"), "Guard", "", "2"), "action", 'data-id="guard" data-msg="Defensive stance — TV-side action"', "guard");
+  deck += tile(slot(imgTag(A.combat_attack, "act"), "Attack", "", nextKey()), "action", 'data-id="attack" data-msg="Attack ready — choose target on TV with the pad"', "attack");
+  deck += tile(slot(imgTag(A.combat_guard, "act"), "Guard", "", nextKey()), "action", 'data-id="guard" data-msg="Defensive stance — TV-side action"', "guard");
   for (var w = 0; w < 3; w++) {
     if (!weapons[w]) continue;
-    deck += tile(slot(imgTag(itemIconUrl(weapons[w]), "act"), weapons[w].name || weapons[w].resref, "", String(w + 3)), "action", 'data-id="weapon' + w + '" data-msg="' + esc((weapons[w].name || weapons[w].resref) + " — quick weapon") + '"', "weapon" + w);
+    deck += tile(slot(imgTag(itemIconUrl(weapons[w]), "act"), weapons[w].name || weapons[w].resref, "", nextKey()), "action", 'data-id="weapon' + w + '" data-msg="' + esc((weapons[w].name || weapons[w].resref) + " — quick weapon") + '"', "weapon" + w);
   }
   for (var i = 0; i < 3; i++) {
     if (!quickSpells[i]) continue;
     var sp = quickSpells[i];
-    deck += tile(slot(imgTag(bamUrl(sp.icon || sp.resref, 0), "act"), sp.name || sp.resref, (sp.castable || 0) + "/" + (sp.memorized || 0), String(6 + i)), "arm-spell", 'data-list="' + sp.list + '" data-level="' + sp.level + '" data-resref="' + esc(sp.resref) + '" data-name="' + esc(sp.name || sp.resref) + '"', sp.resref);
+    deck += tile(slot(imgTag(bamUrl(sp.icon || sp.resref, 0), "act"), sp.name || sp.resref, (sp.castable || 0) + "/" + (sp.memorized || 0), nextKey()), "arm-spell", 'data-list="' + sp.list + '" data-level="' + sp.level + '" data-resref="' + esc(sp.resref) + '" data-name="' + esc(sp.name || sp.resref) + '" data-icon="' + esc(sp.icon || "") + '"', sp.resref);
   }
-  deck += tile(slot(imgTag(A.combat_crown, "act"), "Class Ability", "", "7"), "action", 'data-id="class" data-msg="' + esc(m.cls) + ' class ability — TV-side action"', "class");
+  deck += tile(slot(imgTag(A.combat_crown, "act"), "Class Ability", "", nextKey()), "action", 'data-id="class" data-msg="' + esc(m.cls) + ' class ability — TV-side action"', "class");
   for (var j = 0; j < 3; j++) {
     if (!quickItems[j]) continue;
     var it = quickItems[j];
-    deck += tile(slot(imgTag(itemIconUrl(it), "act"), (it.name || it.resref).replace(/^(Potion|Oil|Scroll) of /, ""), "×1", ["0", "Q", "W"][j]), "arm-item", 'data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(it.name || it.resref) + '"', it.resref);
+    deck += tile(slot(imgTag(itemIconUrl(it), "act"), (it.name || it.resref).replace(/^(Potion|Oil|Scroll) of /, ""), "×1", nextKey()), "arm-item", 'data-slot="' + it.slot + '" data-resref="' + esc(it.resref) + '" data-name="' + esc(it.name || it.resref) + '" data-icon="' + esc(it.icon || "") + '"', it.resref);
   }
-  deck += tile(slot(imgTag(A.combat_turn, "act"), "Turn / Talk", "", "E"), "action", 'data-id="turn" data-msg="Turn / Talk — TV-side action"', "turn");
-  deck += tile(slot(imgTag(A.combat_search, "act"), "Search", "", "R"), 'action', 'data-id="search" data-msg="Search — TV-side action"', "search");
+  deck += tile(slot(imgTag(A.combat_turn, "act"), "Turn / Talk", "", nextKey()), "action", 'data-id="turn" data-msg="Turn / Talk — TV-side action"', "turn");
+  deck += tile(slot(imgTag(A.combat_search, "act"), "Search", "", nextKey()), 'action', 'data-id="search" data-msg="Search — TV-side action"', "search");
 
   var log = s.combat_log || [];
   var logLines = logLinesHTML(log);
@@ -2273,7 +2345,7 @@ function tacticsHTML() {
     + '<div class="log-wrap"><div class="log-well slate brass">'
     + '<div class="log-head"><span>Combat Log</span><span id="tacLogCount">' + plural(log.length, "entry", "entries") + '</span></div>'
     + '<div class="log-lines" data-keep="log" id="logLines">' + logLines + '</div></div>'
-    + '<button class="sage-panel' + (s.paused ? " paused" : "") + '" id="tacSage" data-act="cmd-toast" data-msg="' + (s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)") + '"><span class="sage-socket">' + imgTag(A.pause_sage_orb, "") + '</span><span class="sage-txt"><span class="st-main" id="tacSageMain">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="st-sub"><span class="dot"></span><span id="tacSageSub">' + (s.paused ? "PAUSED · ON TV" : "LIVE · ON TV") + '</span></span></span></button>'
+    + '<button class="sage-panel' + (s.paused ? " paused" : "") + ' disabled" id="tacSage" disabled title="Pause on the TV with the pad (START)"><span class="sage-socket">' + imgTag(A.pause_sage_orb, "") + '</span><span class="sage-txt"><span class="st-main" id="tacSageMain">' + (s.paused ? "Resume Time" : "Pause Time") + '</span><span class="st-sub"><span class="dot"></span><span id="tacSageSub">' + (s.paused ? "PAUSED · TV PAD START" : "LIVE · TV PAD START") + '</span></span></span></button>'
     + '</div>'
     + '</div>'
     + '</div></div>';
@@ -2311,7 +2383,8 @@ function tacticsHTML() {
       var stateTxt = word + " · " + e.hp + " / " + e.max + " HP";
       if (state && state.textContent !== stateTxt) state.textContent = stateTxt;
       var dist = card.querySelector(".enemy-dist");
-      if (dist && dist.textContent !== word) dist.textContent = word;
+      var pctTxt = pct + "%";
+      if (dist && dist.textContent !== pctTxt) dist.textContent = pctTxt;
     }
     for (var k2 in emap) { if (!keep[k2]) emap[k2].remove(); }
     var hasReal = enemies.querySelector(".enemy-card") != null;
@@ -2367,17 +2440,14 @@ function tacticsHTML() {
   if (deck) {
     deck.querySelectorAll(".action-tile").forEach(function (el) {
       var key = el.getAttribute("data-id") || el.getAttribute("data-resref");
-      el.classList.toggle("active", !!(S.actionActive === key || (key && tl && tl.resref === key)));
+      el.classList.toggle("active", !!(S.actionActive === key || (key && armMatches(tl, key, m.idx))));
     });
   }
   setText("tacDeckState", m.cls + " " + m.lvl + (s.paused ? " · PAUSED" : " · LIVE"));
   var sage = document.getElementById("tacSage");
-  if (sage) {
-    sage.classList.toggle("paused", !!s.paused);
-    sage.setAttribute("data-msg", s.paused ? "Game is paused on TV (pause command arrives in P4c)" : "Game is live on TV (pause command arrives in P4c)");
-  }
+  if (sage) sage.classList.toggle("paused", !!s.paused);
   setText("tacSageMain", s.paused ? "Resume Time" : "Pause Time");
-  setText("tacSageSub", s.paused ? "PAUSED · ON TV" : "LIVE · ON TV");
+  setText("tacSageSub", s.paused ? "PAUSED · TV PAD START" : "LIVE · TV PAD START");
   var log = s.combat_log || [];
   setText("tacLogCount", plural(log.length, "entry", "entries"));
   var logEl = document.getElementById("logLines");
@@ -2449,7 +2519,7 @@ function journalHTML() {
       + '<h2 class="jr-title">' + esc(journalFullTitle(entry)) + '</h2>'
       + '<div class="jr-meta">' + esc(journalChapterLabel(entry.chapter || 0)) + ' · recorded by ' + (entry.character === 255 ? "You" : "Party") + '</div>'
       + '<div class="jr-rule"></div><div class="jr-body">' + body + '</div>'
-      + '<div class="jr-ref num">strref ' + (entry.strref || 0) + ' · type ' + (entry.type || 0) + '</div><div class="jr-pad"></div>';
+      + '<div class="jr-pad"></div>';
   } else {
     reader = '<div class="jr-empty" style="margin:auto">Select an entry on the left.</div>';
   }
@@ -2497,9 +2567,9 @@ function padStatusInfo() {
   }
   var connected = p.connected !== undefined ? !!p.connected
     : (p.state !== undefined ? String(p.state).toUpperCase() === "CONNECTED" : true);
-  var hzRaw = p.hz !== undefined ? p.hz : (p.rate !== undefined ? p.rate : (p.udp_hz !== undefined ? p.udp_hz : (p.packets_hz !== undefined ? p.packets_hz : (p.packet_rate !== undefined ? p.packet_rate : 60))));
-  var hz = Number(hzRaw);
-  if (!isFinite(hz) || hz <= 0) hz = 60;
+  var hzRaw = p.hz !== undefined ? p.hz : (p.rate !== undefined ? p.rate : (p.udp_hz !== undefined ? p.udp_hz : (p.packets_hz !== undefined ? p.packets_hz : p.packet_rate)));
+  var hz = hzRaw === undefined || hzRaw === null || hzRaw === "" ? NaN : Number(hzRaw);
+  if (!isFinite(hz) || hz <= 0) hz = NaN;
   var pktsRaw = p.packetsSent !== undefined ? p.packetsSent
     : (p.packets !== undefined ? p.packets
     : (p.pkts !== undefined ? p.pkts
@@ -2512,9 +2582,9 @@ function padStatusInfo() {
     : (p.frames !== undefined ? p.frames : 0)))))))));
   var pkts = Number(pktsRaw);
   if (!isFinite(pkts) || pkts < 0) pkts = 0;
-  var hzText = (Math.round(hz * 10) / 10) + " Hz";
+  var hzText = isFinite(hz) ? (Math.round(hz * 10) / 10) + " Hz" : "— Hz";
   var text = (connected ? "CONNECTED" : "DISCONNECTED") + " · " + hzText + " · " + Math.round(pkts) + " pkts";
-  return { connected: connected, dot: connected ? "g" : "r", text: text, hz: hz, pkts: pkts };
+  return { connected: connected, dot: connected ? "g" : "r", text: text, hz: isFinite(hz) ? hz : null, pkts: pkts };
 }
 function menuHTML() {
   var s = SNAPSHOT || {};
@@ -2540,13 +2610,13 @@ function menuHTML() {
     + '</div>'
     + '<div class="mcard"><h4>Live Telemetry</h4><div class="tel-row">'
     + '<div class="tel-badge"><div class="tb-k">Snapshot HTTP</div><div class="tb-v num"><span class="dot ' + (S.lastError ? "r" : "g") + '" id="menuHttpDot"></span><span class="tb-t" id="menuHttpText">/api/snapshot · 4 Hz' + (S.lastError ? " · " + esc(S.lastError) : " · live") + '</span></div></div>'
-    + '<div class="tel-badge"><div class="tb-k">' + (shell ? "Pad UDP · 60 Hz" : "Shell Bridge") + '</div><div class="tb-v num"><span class="dot ' + pad.dot + '" id="menuPadDot"></span><span class="tb-t" id="menuPadText">' + esc(pad.text) + '</span></div></div>'
+    + '<div class="tel-badge"><div class="tb-k">' + (shell ? "Pad UDP" : "Shell Bridge") + '</div><div class="tb-v num"><span class="dot ' + pad.dot + '" id="menuPadDot"></span><span class="tb-t" id="menuPadText">' + esc(pad.text) + '</span></div></div>'
     + '<div class="tel-badge"><div class="tb-k">Targeting Handoff</div><div class="tb-v num"><span class="dot ' + (target ? "a" : "g") + '" id="menuTargetDot"></span><span class="tb-t" id="menuTargetText">' + (target ? "Armed · " + esc(target.name) : "Idle · ready") + '</span></div></div>'
     + '</div></div>'
     + '<div class="mcard"><h4>Capabilities</h4>'
     + '<div class="cap-row"><span class="ck">targeting (arm / cancel on TV)</span><span class="chip ' + (c.targeting ? "green" : "") + '">' + (c.targeting ? "enabled" : "off") + '</span></div>'
     + '<div class="cap-row"><span class="ck">pad_udp (60 Hz gamepad transport)</span><span class="chip ' + (c.pad_udp ? "green" : "") + '">' + (c.pad_udp ? "enabled" : "off") + '</span></div>'
-    + '<div class="cap-row"><span class="ck">writes (inventory / dialogue)</span><span class="chip">none · read-only</span></div>'
+    + '<div class="cap-row"><span class="ck">inventory / dialogue changes</span><span class="chip">TV only</span></div>'
     + '<div class="cap-row"><span class="ck">assets_mos (MOS panels &amp; crops)</span><span class="chip gold">' + (c.assets_mos ? "true" : "false") + '</span></div>'
     + '<div class="cap-row"><span class="ck">assets_map (area map + fog of war)</span><span class="chip gold">' + (c.assets_map ? "true" : "false") + '</span></div>'
     + '<div class="cap-row" style="border-bottom:0"><span class="ck">assets_hd (HD .HDM / .HDB pack)</span><span class="chip ' + (c.assets_hd ? "green" : "") + '">' + (c.assets_hd ? "true · 4×" : "false · 1×") + '</span></div>'
@@ -2566,13 +2636,14 @@ function menuHTML() {
     + '<div class="pad-row"><span class="pk">B</span><span class="pd">Cancel targeting banner</span></div>'
     + '<div class="pad-row"><span class="pk">START</span><span class="pd">Pause · sage clock orb</span></div>'
     + '<div class="pad-row"><span class="pk">L-STICK</span><span class="pd">Pan map · cursor on TV</span></div>'
-    + '<div class="pad-row"><span class="pk">LB / RB</span><span class="pd">Next / previous view</span></div>'
-    + '<div class="pad-row"><span class="pk">Y</span><span class="pd">Gear view</span></div>'
-    + '<div class="pad-row"><span class="pk">X</span><span class="pd">Inventory on TV</span></div>'
+    + '<div class="pad-row"><span class="pk">LB / RB</span><span class="pd">Cycle party members</span></div>'
+    + '<div class="pad-row"><span class="pk">Y</span><span class="pd">Inventory / Gear</span></div>'
+    + '<div class="pad-row"><span class="pk">X</span><span class="pd">Character record on TV</span></div>'
+    + '<div class="pad-row"><span class="pk">L1 + R1</span><span class="pd">Toggle Clean HUD</span></div>'
     + '<div class="pad-row"><span class="pk">L3 / R3</span><span class="pd">Toggle radial wheels</span></div>'
     + '<div class="pad-row"><span class="pk">M1 / M2</span><span class="pd">Hold radial wheels</span></div>'
     + '</div></div>'
-    + '<div class="menu-actions"><button class="btn btn-lrg focus" data-act="cmd-toast" data-msg="Settings are read-only in P4a">Save Settings</button>'
+    + '<div class="menu-actions"><button class="btn btn-lrg" disabled title="Settings are managed on the TV">Save Settings</button>'
     + '<button class="btn btn-med" data-act="cmd-toast" data-msg="Connection healthy — HTTP 4 Hz' + (shell ? ' · UDP 60 Hz pad' : '') + '">Test Connection</button>'
     + '<span class="chip ' + (S.lastError ? "red" : "green") + '" style="margin-left:auto"><span class="dot ' + (S.lastError ? "r" : "g") + '"></span> ' + (S.lastError ? "Reconnecting" : "Connected") + '</span></div>'
     + '</div>'
@@ -2617,6 +2688,8 @@ function syncStrip() {
   if (!strip) return;
   var sub = document.getElementById("stripSub");
   if (sub) { var subTxt = stripSubText(); if (sub.textContent !== subTxt) sub.textContent = subTxt; }
+  var dchip = document.getElementById("stripDialogChip");
+  if (dchip) dchip.classList.toggle("on", !!(SNAPSHOT && SNAPSHOT.dialog_active));
   D.party.forEach(function (m, i) {
     var card = strip.querySelector('.member[data-idx="' + i + '"]');
     if (!card) return;
@@ -2724,9 +2797,7 @@ function viewFingerprint(view) {
 }
 function syncPartyLive() {
   var m = member();
-  setText("pvPos", m.x + ", " + m.y);
-  setText("pvFacing", m.facing);
-  setText("pvMorale", m.morale);
+  if (!m) return;
 }
 function syncMenuLive() {
   var target = targetingLive();
@@ -2801,12 +2872,37 @@ function updateToast() {
   toastHost.innerHTML = value ? '<div class="toast shot-toast">' + esc(value) + '</div>' : "";
 }
 
+function renderStatusOverlay(info) {
+  var mainHost = document.getElementById("mainHost");
+  if (!mainHost) return;
+  var html = statusOverlayHTML(info);
+  if (last.mainView === "__status" && last.main === html) return;
+  last.mainView = "__status";
+  last.mainFp = "__status";
+  last.main = html;
+  last.tacLog = null;
+  mainHost.innerHTML = html;
+}
 function render() {
   var host = document.getElementById("liveHost");
   if (!host) return;
   if (!document.getElementById("screen")) mountShell(host);
   var screen = document.getElementById("screen");
   if (!screen) return;
+  var overlay = statusOverlayInfo();
+  if (overlay) {
+    var scls = "screen v-status";
+    if (scls !== last.screenClass) { screen.className = scls; last.screenClass = scls; }
+    updateStrip(true);
+    var bay = document.getElementById("tbanner");
+    if (bay) { bay.classList.remove("show"); bay.setAttribute("aria-hidden", "true"); }
+    last.banner = "";
+    renderStatusOverlay(overlay);
+    updateConn();
+    updateToast();
+    fit();
+    return;
+  }
   var view = S.view;
   var nostrip = view === "journal" || view === "menu";
   var armed = !!targetingLive();
@@ -2857,7 +2953,7 @@ function sendCommand(cmd, args, onDone) {
   fetch("/api/command", {
     method: "POST", cache: "no-store",
     headers: { "Content-Type": "application/json", "X-Companion-Token": TOKEN },
-    body: JSON.stringify({ seq: seq, cmd: cmd, args: args || {} })
+    body: JSON.stringify({ boot: BOOT, seq: seq, cmd: cmd, args: args || {} })
   }).then(function (r) {
     return r.json().then(function (b) { return { status: r.status, body: b }; });
   }).then(function (res) {
@@ -2878,7 +2974,12 @@ function sendCommand(cmd, args, onDone) {
 function requestArm(kind, args, display) {
   if (!canTarget()) { toast("Targeting is not available on this screen"); return; }
   haptic("confirm");
-  S.armed = Object.assign({ kind: kind === "item" ? "Item" : "Spell", member: S.active, age: Date.now() }, display, args);
+  S.armed = Object.assign({}, display, {
+    kind: kind === "item" ? "Item" : "Spell",
+    member: args && args.member !== undefined ? args.member : S.active,
+    age: Date.now(),
+    resref: args && args.resref
+  });
   if (S._armTimer) clearTimeout(S._armTimer);
   S._armTimer = setTimeout(function () { if (S.armed && Date.now() - S.armed.age > 1800 && !(SNAPSHOT && SNAPSHOT.targeting && SNAPSHOT.targeting.armed)) { S.armed = null; render(); } }, 1900);
   render();
@@ -2947,22 +3048,25 @@ document.addEventListener("click", function (ev) {
   if (act === "arm-spell") {
     var list = Number(el.getAttribute("data-list")), level = Number(el.getAttribute("data-level"));
     var resref = el.getAttribute("data-resref"), name = el.getAttribute("data-name");
+    var iconS = el.getAttribute("data-icon") || resref;
     S.spellList = list; S.spellLevel = level + 1; S.spellSel = resref;
     requestArm("spell", { member: S.active, kind: "spell", list: list, level: level, resref: resref },
-      { name: name, sub: spellListLabel(list) + " " + (level + 1), resref: resref, iconName: resref });
-    render(); return;
+      { name: name, sub: casterLabel() + " · " + spellListLabel(list) + " " + (level + 1), resref: resref, iconName: iconS });
+    return;
   }
   if (act === "arm-spell-detail") {
     var list2 = Number(el.getAttribute("data-list")), level2 = Number(el.getAttribute("data-level"));
     var resref2 = el.getAttribute("data-resref"), name2 = el.getAttribute("data-name");
+    var iconS2 = el.getAttribute("data-icon") || resref2;
     requestArm("spell", { member: S.active, kind: "spell", list: list2, level: level2, resref: resref2 },
-      { name: name2, sub: spellListLabel(list2) + " " + (level2 + 1), resref: resref2, iconName: resref2 });
+      { name: name2, sub: casterLabel() + " · " + spellListLabel(list2) + " " + (level2 + 1), resref: resref2, iconName: iconS2 });
     return;
   }
   if (act === "arm-item" || act === "arm-item-detail") {
     var slot = Number(el.getAttribute("data-slot")), resref3 = el.getAttribute("data-resref"), name3 = el.getAttribute("data-name");
+    var iconI = el.getAttribute("data-icon") || resref3;
     requestArm("item", { member: S.active, kind: "item", slot: slot, resref: resref3 },
-      { name: name3, sub: "Item · slot " + slot, resref: resref3, iconName: resref3 });
+      { name: name3, sub: casterLabel() + " · Item · " + slotLabel(slot), resref: resref3, iconName: iconI });
     return;
   }
   if (act === "select-spell") { S.spellSel = el.getAttribute("data-resref"); render(); return; }
@@ -3002,15 +3106,18 @@ document.addEventListener("click", function (ev) {
   }
   if (act === "cmd-toast") { toast(el.getAttribute("data-msg") || "Read-only companion"); render(); return; }
 });
+var jsearchTimer = null;
 document.addEventListener("input", function (ev) {
   if (ev.target && ev.target.id === "jsearchLive") {
     S.journalSearch = ev.target.value;
-    render();
+    if (jsearchTimer) clearTimeout(jsearchTimer);
+    jsearchTimer = setTimeout(function () { jsearchTimer = null; render(); }, 150);
   }
 });
 document.addEventListener("keydown", function (ev) {
   if (ev.target && ev.target.id === "jsearchLive" && ev.key === "Enter") {
     S.journalSearch = ev.target.value;
+    if (jsearchTimer) { clearTimeout(jsearchTimer); jsearchTimer = null; }
     render();
   }
 });
